@@ -132,7 +132,10 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
   const deciding = referendum.decidingSince ?? historicalTiming?.decidingSince ?? null;
   const estimated = (block?: number | null) => block == null ? "Pending" : `#${block.toLocaleString()}${estimatedDate(clock, block) ? ` · ~${dateLabel(estimatedDate(clock, block))}` : ""}`;
   const next = nextReferendumStage(referendum, track, outlook);
-  const enactment = enactmentBlock(referendum, track, outlook.approvalBlock);
+  const enactment = enactmentBlock(referendum, track,
+    referendum.phase === "approved" ? referendum.decidedAt : outlook.approvalBlock);
+  const awaitingEnactment = referendum.phase === "approved" && results.length === 0;
+  const endedWithoutApproval = referendum.decidedAt !== null && referendum.phase !== "approved";
   return <>
     {mismatch && <p role="alert" className="panel border-nay p-4 text-nay">The application’s amount or beneficiary differs from the on-chain call. Review the call before voting.</p>}
     <section className="panel p-5 sm:p-6">
@@ -164,7 +167,9 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           {results.filter((event) => event.kind === "NestedFailure").map((event) => <li key={`${event.block}:${event.ordinal}`}>Nested call failed · {event.data.join(" · ")}</li>)}
         </ul> : results.some((event) => event.kind === "ExecutionFailed") ? <p className="text-nay">Enactment failed.</p>
           : results.some((event) => event.kind === "Executed") ? <p className="inline-flex items-center gap-1.5 text-aye"><BadgeCheck size={16} aria-hidden /> {simulation ? "Simulated execution recorded." : "Execution recorded on chain."}</p>
-          : referendum.phase === "approved" ? <p className="text-muted">{history.isError ? "Execution history unavailable." : "Approved · execution result has not been verified."}</p> : null}
+          : referendum.phase === "approved" ? <p className="text-muted">{history.isError ? "Execution history unavailable."
+            : enactment !== null && clock && clock.block < enactment ? "Approved · awaiting enactment."
+            : "Approved · execution result has not been verified."}</p> : null}
       </div>
       {call && <details open={summary.complex || (summary.spends.length === 0 && summary.kind !== "Text proposal") ? true : undefined}
         className="group mt-3 border-t border-line pt-3">
@@ -191,7 +196,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           ...(referendum.decidedAt !== null ? [["Decision recorded", referendum.decidedAt, false]] as const : []),
           ...(next && next.block !== outlook.approvalBlock && next.label !== "Scheduled decision deadline" ? [[next.label, next.block, true]] as const : []),
           ...(outlook.approvalBlock !== null ? [[referendum.confirmingUntil !== null ? "Confirmation ends" : "Estimated approval", outlook.approvalBlock, true]] as const : []),
-          ...(enactment !== null ? [["Earliest estimated enactment", enactment, true]] as const : []),
+          ...(enactment !== null ? [[referendum.phase === "approved" ? "Earliest enactment" : "Earliest estimated enactment", enactment, true]] as const : []),
         ] as const).map(([label, block, forecast]) => {
           const date = estimatedDate(clock, block);
           return <div key={label} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 py-2.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto]">
@@ -207,9 +212,11 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
     </section>
     {(summary.spends.length > 0 || approved.length > 0) && <section id="payout" className="panel scroll-mt-20 p-5 sm:p-6">
       <h2 className="display mb-3 text-xl font-semibold">Funding and payout</h2>
-      {approved.length === 0 && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} />}
+      {approved.length === 0 && !endedWithoutApproval && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} />}
       {approved.length === 0 && <p className="mt-3 rounded-md border border-dashed border-line-strong p-3 text-sm text-muted">
-        {referendum.decidedAt === null ? "The treasury can pay only after the proposal passes and the spend is approved on chain."
+        {endedWithoutApproval ? "The referendum ended without approval. No payout is available."
+          : referendum.decidedAt === null ? "The treasury can pay only after the proposal passes and the spend is approved on chain."
+          : awaitingEnactment && !history.isError && enactment !== null && clock && clock.block < enactment ? "The payout window will appear after the spend is registered."
           : "No linked spend approval has been indexed."}
       </p>}
       {approved.map((event) => {
@@ -230,7 +237,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           <p><Money amount={event.data[2]} quote={quote} /> · <ExplorerAccount address={event.data[3]} /></p>
           <p className="text-xs text-muted">Payable from {estimated(validFrom)} · Expires {estimated(expires)}</p>
           {paid?.txHash && <a className="text-accent-ink underline" href={`https://vara.subscan.io/extrinsic/${paid.txHash}`} target="_blank" rel="noreferrer">Payout transaction</a>}
-          {!simulation && !paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
+          {!simulation && !voided && !paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
         </article>;
       })}
     </section>}

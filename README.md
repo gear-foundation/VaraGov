@@ -53,7 +53,7 @@ migrations before starting the web and worker services.
 ## Internal treasury simulation
 
 The `preview/treasury-simulator` branch runs a read-only VaraGov preview with
-one mock grant from submission through payout retry.
+a mock grant with alternate referendum and payout outcomes, plus dashboard examples.
 
 - On Railway, create one web service from this branch using its Dockerfile.
   Set `TREASURY_SIMULATION=1`, `TREASURY_SIMULATION_PASSWORD` (browser password
@@ -68,10 +68,13 @@ one mock grant from submission through payout retry.
   set `DATABASE_URL=${{Postgres.DATABASE_URL}}` if the service is named
   `Postgres`. Set the Railway Pre-Deploy Command to
   `/nodejs/bin/node /app/node_modules/prisma/build/index.js migrate deploy`.
-- **Preview screen** changes only the browser. **Start run**, **Next step** and
-  **Restart run** update the shared run. Restart starts a new run without
-  resetting the event cursor. Wallet and live API routes are disabled on the
-  preview deployment.
+- **Preview screen** opens any case in the current browser. Cases are grouped
+  into Referendum, Payout and Dashboard. The question mark shows the Russian
+  explanations. Dashboard examples and selected edge cases are preview-only.
+- **Start run**, **Next step** and **Restart run** update the shared run.
+  When a case has several valid successors, **Next transition** chooses the
+  branch. Restart starts a new run and preserves cursor progression. Wallet
+  and live API routes are disabled on the preview deployment.
 
 ### Bot integration
 
@@ -82,10 +85,11 @@ oldest first), `nextCursor`, and `hasMore`. Each frame has a unique
 `revision`, a `run` and `step`, the simulated block clock, the treasury and
 referendum snapshot, and the events for that step. Block numbers repeat
 between runs. Use `revision` to checkpoint and deduplicate. Treat cursors
-as opaque safe integers, since in-memory revisions are time-based and can
+as opaque signed 32-bit integers. In-memory revisions are time-based and can
 have gaps. After a restart press **Start run** to generate fresh events.
-Reset the bot's simulation cursor if you switch between in-memory and
-Postgres storage. Poll only during test sessions to preserve Railway credits.
+Reset the bot's simulation cursor when switching storage modes or migrating
+from the older millisecond-based cursor format. Poll only during test
+sessions to preserve hosting credits.
 
 The monitoring adapter consumes these normalized fixtures, not a Substrate
 RPC response. It must map them to the Treasury alert rules, preserve the
@@ -93,4 +97,5 @@ cursor separately, link to the preview's `/treasury` and
 `/referenda/<index>`, and send to a dedicated test Telegram topic. Use a
 separate test instance in the production hosting environment with treasury
 operations and the public feed disabled. The live monitor keeps its normal
-RPC source and cursor.
+RPC source and cursor. The feed can include additional transition kinds
+even when the monitoring adapter has no formatter for them yet.

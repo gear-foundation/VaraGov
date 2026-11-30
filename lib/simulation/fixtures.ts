@@ -1,67 +1,55 @@
 import { BN } from "@polkadot/util";
 import { encodeAddress } from "@polkadot/util-crypto";
 import { DECIMALS, SS58_PREFIX } from "../chain/format";
-import type { DecodedCall, Phase, Referendum } from "../chain/referenda";
+import { ONGOING_PHASES, type DecodedCall, type Referendum } from "../chain/referenda";
+import type { DirectVote } from "../chain/direct-votes";
 import type { TrackInfo } from "../chain/tracks";
-import { GEAR_BANK_ADDRESS, TREASURY_ADDRESS } from "../chain/treasury";
+import { GEAR_BANK_ADDRESS, requiredSupport, TREASURY_ADDRESS } from "../chain/treasury";
 import type { TreasurySpend } from "../chain/treasury-spend";
 import type { RefContent } from "../content";
 import type { TreasurySnapshot } from "../server/treasury";
 import type { TreasuryEventDto } from "../server/treasury-events";
 import { DEMO_REF } from "./config";
+import {
+  APPROVAL_OFFSET, CONFIRMATION_OFFSET, DECISION_PERIOD, DEPOSIT_TIMEOUT, ENACTMENT_OFFSET,
+  PAYOUT_PERIOD, stageAt, VOTING_OFFSET,
+} from "./stages";
 const SPEND = 9001;
 const BASE_BLOCK = 40_000_000;
 const BLOCK_MS = 3_000;
-const PAYOUT_PERIOD = 57_600;
 const account = (byte: number) => encodeAddress(new Uint8Array(32).fill(byte), SS58_PREFIX);
 const beneficiary = account(23);
 const vara = (amount: number) => (BigInt(amount) * BigInt(10) ** BigInt(DECIMALS)).toString();
 const amount = vara(20_000);
-
-export const STEPS = [
-  {
-    label: "Awaiting decision deposit", offset: 100, phase: "preparing",
-    descriptionRu: "Заявка подана. Для перехода к голосованию нужно внести залог.",
-  },
-  {
-    label: "Voting", offset: 350, phase: "deciding",
-    descriptionRu: "Идёт голосование. Для одобрения нужно достичь порогов одобрения и поддержки.",
-  },
-  {
-    label: "Confirming", offset: 600, phase: "confirming",
-    descriptionRu: "Оба порога достигнуты. Они должны удерживаться до конца периода подтверждения.",
-  },
-  {
-    label: "Approved · awaiting enactment", offset: 1_800, phase: "approved",
-    descriptionRu: "Референдум одобрен. Сеть должна исполнить решение и зарегистрировать расход казны.",
-  },
-  {
-    label: "Awaiting pool withdrawal", offset: 3_000, phase: "approved",
-    descriptionRu: "Расход зарегистрирован, но свободных средств казны пока не хватает. Часть средств выводится из стейкинг-пула.",
-  },
-  {
-    label: "Ready for payout", offset: 5_000, phase: "approved",
-    descriptionRu: "Свободных средств достаточно и окно выплаты открыто. Получатель может запросить выплату.",
-  },
-  {
-    label: "Payout failed", offset: 5_100, phase: "approved",
-    descriptionRu: "Попытка выплаты завершилась ошибкой. Её можно повторить до закрытия окна выплаты.",
-  },
-  {
-    label: "Paid after retry", offset: 5_200, phase: "approved",
-    descriptionRu: "Повторная попытка успешна. Средства перечислены получателю.",
-  },
-] as const satisfies readonly { label: string; offset: number; phase: Phase; descriptionRu: string }[];
 
 export type SimulationRun = { revision: number; run: number; step: number; startedAt: string };
 export const INITIAL_RUN: SimulationRun = { revision: 0, run: 0, step: 0, startedAt: "2026-11-30T09:00:00.000Z" };
 
 const track: TrackInfo = {
   id: 32, name: "small_spender", displayName: "Small Spender", maxDeciding: 10,
-  decisionDeposit: new BN(vara(500)), preparePeriod: 300, decisionPeriod: 28_800,
+  decisionDeposit: new BN(vara(500)), preparePeriod: 240, decisionPeriod: DECISION_PERIOD,
   confirmPeriod: 1_200, minEnactmentPeriod: 1_200,
   minApproval: { kind: "linearDecreasing", length: 1e9, ceil: 800_000_000, floor: 500_000_000 },
   minSupport: { kind: "linearDecreasing", length: 1e9, ceil: 20_000_000, floor: 1_000_000 },
+};
+
+const activeIssuance = vara(100_000_000);
+const demoLimits = {
+  small_tipper: vara(1_000),
+  big_tipper: vara(5_000),
+  small_spender: vara(50_000),
+  medium_spender: vara(500_000),
+  big_spender: vara(5_000_000),
+  treasurer: vara(50_000_000),
+};
+const demoSupport = {
+  small_tipper: vara(10_000),
+  big_tipper: vara(25_000),
+  small_spender: requiredSupport(track, new BN(activeIssuance)),
+  medium_spender: vara(250_000),
+  big_spender: vara(500_000),
+  treasurer: vara(1_000_000),
+  root: vara(2_000_000),
 };
 
 const content: NonNullable<RefContent> = {
@@ -69,7 +57,7 @@ const content: NonNullable<RefContent> = {
   title: "Community tooling grant",
   contentMd: "Pilot grant to maintain public tooling for Vara builders and publish a short delivery report.\n\n**Requested amount:** 20,000 VARA",
 };
-const call: DecodedCall = {
+const call: NonNullable<DecodedCall> = {
   hex: "0x",
   root: {
     kind: "call", callIndex: "0x", section: "treasury", method: "spend", docs: null, sails: null,
@@ -82,83 +70,154 @@ const call: DecodedCall = {
 };
 
 export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "startedAt" | "step">) {
-  const blockAt = (at: number) => BASE_BLOCK + STEPS[at].offset;
-  const stamp = (block: number) => Date.parse(startedAt) + (block - BASE_BLOCK) * BLOCK_MS;
-  const block = blockAt(step);
-  const event = (at: number, ordinal: number, kind: string, data: string[], linked = true, spend = false): TreasuryEventDto => ({
-    block: blockAt(at), ordinal, timestamp: new Date(stamp(blockAt(at))).toISOString(), kind, data,
+  const stage = stageAt(step);
+  const at = (offset: number) => BASE_BLOCK + offset;
+  const withdrawOffset = 5_010;
+  const stamp = (block: number) => Date.parse(startedAt) + (block - at(stageAt(0).offset)) * BLOCK_MS;
+  const block = at(stage.offset);
+  const event = (offset: number, ordinal: number, kind: string, data: string[], linked = true, spend = false): TreasuryEventDto => ({
+    block: at(offset), ordinal, timestamp: new Date(stamp(at(offset))).toISOString(), kind, data,
     refIndex: linked ? DEMO_REF : null, spendIndex: spend ? SPEND : null, txHash: null,
   });
-  const free = vara(step < 5 ? 12_500 : step < 7 ? 35_000 : 15_000);
-  const obligations = step >= 4 && step < 7 ? amount : "0";
-  const validFrom = blockAt(4);
+  const isPaid = stage.id === "paid" || stage.id === "paidRetry";
+  const isVoided = stage.id === "voided";
+  const isEmpty = stage.id === "unconfigured";
+  const hasSpend = stage.phase === "approved" && !["approved", "executionFailed", "nestedFailure"].includes(stage.id);
+  const hasPoolFunds = hasSpend && !["delayed", "underfunded"].includes(stage.id);
+  const funded = hasPoolFunds && stage.offset >= withdrawOffset && stage.id !== "expired";
+  const era = 11 + Math.floor((stage.offset - ENACTMENT_OFFSET) / 2_000);
+  const free = vara(isEmpty ? 0 : isPaid ? 15_000 : funded || stage.id === "delayed" ? 35_000 : 12_500);
+  const validFrom = at(stage.id === "delayed" ? 5_000 : ENACTMENT_OFFSET);
   const expireAt = validFrom + PAYOUT_PERIOD;
-  const spend: TreasurySpend | null = step < 4 ? null : {
+  const spend: TreasurySpend | null = hasSpend && !isVoided && stage.id !== "missingSpend" ? {
     index: SPEND, amount, beneficiary, validFrom, expireAt,
-    status: step === 6 ? "failed" : step === 7 ? "attempted" : "pending",
-  };
+    status: stage.id === "failed" ? "failed" : stage.id === "unknown" ? "unknown" : isPaid ? "attempted" : "pending",
+  } : null;
+  const spends = spend ? [spend] : [];
+  if (stage.id === "mixed") {
+    spends.push(
+      { index: SPEND + 1, amount: vara(600), beneficiary: account(28), validFrom: block + 400, expireAt: block + 4_000, status: "pending" },
+      { index: SPEND + 2, amount: vara(1_200), beneficiary: account(29), validFrom: block - 800, expireAt: block, status: "pending" },
+    );
+  }
+  const obligations = spends.filter((row) => row.expireAt > block && row.status !== "attempted")
+    .reduce((sum, row) => sum + BigInt(row.amount), BigInt(0)).toString();
+  const poolUnavailable = stage.id === "poolUnavailable";
   const treasury: TreasurySnapshot = {
     address: TREASURY_ADDRESS,
     clock: { block, timestamp: stamp(block), msPerBlock: BLOCK_MS },
     specVersion: 20101,
-    limits: { small_spender: vara(50_000), medium_spender: vara(500_000) },
-    spends: spend ? [spend] : [], free, obligations,
+    limits: isEmpty ? null : demoLimits,
+    spends, free, obligations,
     remaining: (BigInt(free) - BigInt(obligations)).toString(),
-    support: { small_spender: vara(100_000) }, payoutPeriod: PAYOUT_PERIOD,
-    infrastructure: { usd: 1_500, due: "2027-01-31" },
-    multisig: { address: account(40), threshold: 2, signers: [account(41), account(42), account(43)] },
-    poolUnavailable: false,
-    pool: {
-      id: 7, balance: vara(500_000), unlocking: step === 4 ? [{ era: 12, amount: vara(22_500), ready: false }] : [],
-      era: step < 5 ? 11 : 12, activeIndex: step < 5 ? 11 : 12,
-      activeStart: stamp(blockAt(step < 5 ? 4 : 5)), blocksPerEra: 2_000,
+    support: isEmpty ? {} : demoSupport, payoutPeriod: PAYOUT_PERIOD,
+    infrastructure: isEmpty ? null : { usd: 1_500, due: "2027-01-31" },
+    multisig: isEmpty ? null : { address: account(40), threshold: 2, signers: [account(41), account(42), account(43)] },
+    poolUnavailable,
+    pool: isEmpty || poolUnavailable ? null : {
+      id: 7, balance: vara(hasPoolFunds ? 477_500 : 500_000),
+      unlocking: hasPoolFunds && !funded ? [{ era: 12, amount: vara(22_500), ready: era >= 12 }] : [],
+      era, activeIndex: era,
+      activeStart: stamp(at(ENACTMENT_OFFSET + (era - 11) * 2_000)), blocksPerEra: 2_000,
       atBlock: block, state: "Open", roles: null, members: 1, claimPermission: "Permissioned",
-      validators: [{ address: account(33), active: true, commission: 3 }],
-      proxies: [], pendingRewards: vara(350),
+      validators: [
+        { address: account(33), active: true, commission: 3 },
+        { address: account(34), active: false, commission: 8 },
+      ],
+      proxies: [{ delegate: account(41), proxyType: "TreasuryPoolWithdraw", delay: "0" }], pendingRewards: vara(350),
     },
   };
-  const stage = STEPS[step];
-  const tally = { ayes: vara(step < 2 ? 150_000 : 9_000_000), nays: vara(120_000), support: vara(step < 2 ? 120_000 : 4_000_000) };
-  const activeIssuance = vara(100_000_000);
+  const accepted = stage.phase === "approved";
+  const hasDeposit = !["submitted", "timedOut", "unconfigured"].includes(stage.id);
+  const hasDecision = hasDeposit && !["preparing", "queueing"].includes(stage.id);
+  const passed = stage.phase === "confirming" || accepted;
+  const lowVote: DirectVote = { voter: account(24), kind: "standard", aye: vara(120_000), nay: null, abstain: null, conviction: 1 };
+  const nayVote: DirectVote = { voter: account(26), kind: "standard", aye: null, nay: vara(120_000), abstain: null, conviction: 1 };
+  const supportingVotes: DirectVote[] = [
+    { ...lowVote, aye: vara(2_000_000), conviction: 2 },
+    { ...lowVote, voter: account(25), aye: vara(2_000_000), conviction: 2 },
+  ];
+  const votes = passed ? [...supportingVotes, nayVote] : hasDecision ? [lowVote, nayVote] : [];
+  const tally = {
+    ayes: vara(passed ? 8_000_000 : hasDecision ? 120_000 : 0),
+    nays: vara(hasDecision ? 120_000 : 0),
+    support: vara(passed ? 4_000_000 : hasDecision ? 120_000 : 0),
+  };
+  const ongoing = ONGOING_PHASES.includes(stage.phase);
   const referendum: Referendum = {
     index: DEMO_REF, trackId: track.id, phase: stage.phase, proposer: beneficiary, proposalHash: null, proposalLen: null, inlineHex: null,
-    submittedAt: BASE_BLOCK, decidingSince: step >= 1 ? blockAt(1) : null,
-    confirmingUntil: step === 2 ? blockAt(3) : null, decidedAt: step >= 3 ? blockAt(3) : null,
-    decisionDepositWho: step >= 1 ? beneficiary : null, enactment: { type: "after", block: 1_200 },
-    undecidingTimeout: 403_200,
-    tally: step >= 3 ? null : { ayes: new BN(tally.ayes), nays: new BN(tally.nays), support: new BN(tally.support) },
+    submittedAt: at(stageAt(0).offset), decidingSince: hasDecision ? at(VOTING_OFFSET) : null,
+    confirmingUntil: stage.phase === "confirming" ? at(APPROVAL_OFFSET) : null,
+    decidedAt: ongoing ? null : accepted ? at(APPROVAL_OFFSET) : block,
+    decisionDepositWho: hasDeposit ? beneficiary : null, enactment: { type: "after", block: 1_200 },
+    undecidingTimeout: DEPOSIT_TIMEOUT,
+    tally: ongoing ? { ayes: new BN(tally.ayes), nays: new BN(tally.nays), support: new BN(tally.support) } : null,
     snapshot: { atBlock: block, activeIssuance: new BN(activeIssuance), track },
   };
+  const demoCall: DecodedCall = stage.id === "nestedFailure" ? {
+    hex: "0x",
+    root: { kind: "call", callIndex: "0x", section: "utility", method: "batch", docs: null, sails: null,
+      args: [{ name: "calls", type: "Vec<Call>", value: [call.root] }] },
+  } : stage.id === "delayed" ? {
+    ...call, root: { ...call.root, args: call.root.args.map((arg) => arg.name === "validFrom" ? { ...arg, value: validFrom } : arg) },
+  } : call;
   const events = [
-    ...(step >= 7 ? [event(7, 0, "Paid", [String(SPEND)], true, true)] : []),
-    ...(step >= 6 ? [event(6, 0, "PaymentFailed", [String(SPEND)], true, true)] : []),
-    ...(step >= 5 ? [event(5, 0, "Withdrawn", [beneficiary, "7", vara(22_500)])] : []),
-    ...(step >= 4 ? [
-      event(4, 2, "Unbonded", [beneficiary, "7", vara(22_500), "22500", "12"]),
-      event(4, 1, "AssetSpendApproved", [String(SPEND), "Native", amount, beneficiary, String(validFrom), String(expireAt)], true, true),
-      event(4, 0, "Executed", []),
+    ...(isPaid ? [event(stage.offset, 0, "Paid", [String(SPEND)], true, true)] : []),
+    ...(isVoided ? [event(stage.offset, 0, "AssetSpendVoided", [String(SPEND)], true, true)] : []),
+    ...(stage.id === "failed" || stage.id === "paidRetry" ? [event(5_100, 0, "PaymentFailed", [String(SPEND)], true, true)] : []),
+    ...(funded ? [event(withdrawOffset, 0, "Withdrawn", [TREASURY_ADDRESS, "7", vara(22_500)])] : []),
+    ...(hasPoolFunds ? [event(ENACTMENT_OFFSET, 2, "Unbonded", [TREASURY_ADDRESS, "7", vara(22_500), "22500", "12"])] : []),
+    ...(hasSpend ? [
+      event(ENACTMENT_OFFSET, 1, "AssetSpendApproved", [String(SPEND), "Native", amount, beneficiary, String(validFrom), String(expireAt)], true, true),
+      event(ENACTMENT_OFFSET, 0, "Executed", []),
     ] : []),
-    ...(step >= 1 ? [event(1, 0, "VoteCast", [account(24), "Aye", vara(120_000)])] : []),
-  ];
-  const deposits = [event(0, 0, "Transfer", [account(27), TREASURY_ADDRESS, vara(500)], false)];
-  const fees = [event(0, 1, "Transfer", [GEAR_BANK_ADDRESS, TREASURY_ADDRESS, "25000000000"], false)];
-  const history = { events, deposits, trackingSince: BASE_BLOCK, indexedThrough: block, rewards: null };
-  return { treasury, referendum, track, call, content, tally, activeIssuance, history, fees, stage };
+    ...(stage.id === "executionFailed" ? [event(stage.offset, 0, "ExecutionFailed", ["Treasury.InsufficientPermission"])] : []),
+    ...(stage.id === "nestedFailure" ? [event(stage.offset, 0, "NestedFailure", ["utility.BatchInterrupted", "Treasury.InsufficientPermission"])] : []),
+    ...(passed ? supportingVotes.map((vote, ordinal) =>
+      event(CONFIRMATION_OFFSET, ordinal, "VoteCast", [vote.voter, "Aye", vote.aye!])) : []),
+    ...(hasDecision ? [
+      event(VOTING_OFFSET, 1, "VoteCast", [nayVote.voter, "Nay", nayVote.nay!]),
+      event(VOTING_OFFSET, 0, "VoteCast", [lowVote.voter, "Aye", lowVote.aye!]),
+    ] : []),
+    ...(!isEmpty ? [
+      event(stageAt(0).offset, 3, "PaidOut", [TREASURY_ADDRESS, "7", vara(150)], false),
+      event(stageAt(0).offset, 2, "Nominated", [account(33), account(34)], false),
+    ] : []),
+    ...(stage.id === "mixed" ? [
+      event(stage.offset, 2, "ValidatorsOffline", [account(33)], false),
+      event(stage.offset, 1, "ValidatorSlashed", [account(34), vara(75)], false),
+      ...spends.slice(1).map((row, ordinal) => ({
+        ...event(ENACTMENT_OFFSET - 1, ordinal, "AssetSpendApproved", [
+          String(row.index), "Native", row.amount, row.beneficiary, String(row.validFrom), String(row.expireAt),
+        ], false),
+        spendIndex: row.index,
+      })),
+    ] : []),
+  ].sort((a, b) => b.block - a.block || b.ordinal - a.ordinal);
+  const deposits = Array.from({ length: isEmpty || stage.id === "feesOnly" ? 0 : stage.id === "mixed" ? 9 : 1 },
+    (_, index) => event(stageAt(0).offset + index * 5, 0, "Transfer", [account(27 + index), TREASURY_ADDRESS, vara(500 + index * 40)], false))
+    .reverse();
+  const fees = Array.from({ length: isEmpty ? 0 : stage.id === "mixed" ? 14 : 1 },
+    (_, index) => event(stageAt(0).offset + index * 5, 1, "Transfer", [GEAR_BANK_ADDRESS, TREASURY_ADDRESS, String(25_000_000_000 + index * 100_000_000)], false))
+    .reverse();
+  const history = {
+    events, deposits, trackingSince: isEmpty ? null : BASE_BLOCK, indexedThrough: isEmpty ? null : block,
+    rewards: isEmpty ? null : { total: vara(150), month: vara(stage.offset > 30 * 86400_000 / BLOCK_MS ? 0 : 150), latest: new Date(stamp(at(stageAt(0).offset))).toISOString() },
+  };
+  return { treasury, referendum, track, call: demoCall, content, tally, votes, activeIssuance, history, fees, stage, quoteUsd: isEmpty ? null : 0.012 };
 }
 
-const REFERENDUM_EVENTS = ["Submitted", "DecisionStarted", "ConfirmStarted", "Confirmed"];
-
 export function simulationEvent(run: SimulationRun) {
-  const { treasury, referendum, content, history, tally, activeIssuance, call, track } = simulationFrame(run);
+  const { treasury, referendum, content, history, tally, activeIssuance, call, track, stage } = simulationFrame(run);
   const { index, phase, trackId, proposer, submittedAt, decidingSince, confirmingUntil, decidedAt } = referendum;
-  const kind = REFERENDUM_EVENTS[run.step];
+  const kind = stage.event;
   return {
-    revision: run.revision, run: run.run, step: run.step, label: STEPS[run.step].label,
+    revision: run.revision, run: run.run, step: run.step, label: stage.label,
     clock: treasury.clock, treasury, referendum: { index, phase, trackId, proposer, submittedAt, decidingSince, confirmingUntil, decidedAt, tally, activeIssuance, title: content.title, enactment: referendum.enactment, decisionDepositWho: referendum.decisionDepositWho, call,
       track: { ...track, decisionDeposit: track.decisionDeposit.toString() },
     },
     events: [
-      ...history.events.filter((event) => event.block === treasury.clock.block && event.kind !== "VoteCast")
+      ...history.events.filter((event) => event.block === treasury.clock.block && !["VoteCast", "PaidOut", "Nominated", "ValidatorsOffline", "ValidatorSlashed"].includes(event.kind))
         .reverse().map(({ kind, data, refIndex, spendIndex }) => ({ kind, data, refIndex, spendIndex })),
       ...(kind ? [{ kind, data: [String(DEMO_REF)], refIndex: DEMO_REF, spendIndex: null }] : []),
     ],

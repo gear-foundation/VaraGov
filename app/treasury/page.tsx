@@ -221,7 +221,7 @@ export default function TreasuryPage() {
     </div>
     <section id="limits" className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
       <h2 className="display mb-2 text-xl font-semibold">Track limits</h2>
-      <p className="mb-4 text-sm text-muted">Spending caps apply to one proposal. Required support is measured at the end of the decision period.</p>
+      <p className="mb-4 text-sm text-muted">Spending caps apply to one proposal. Required support is measured at the end of the decision period.{simulation && " Demo values shown."}</p>
       <ul className="divide-y divide-line">
         <li aria-hidden className="label-serif hidden gap-4 pb-2 sm:grid sm:grid-cols-[1fr_1fr_1fr]"><span>Track</span><span>Spending cap</span><span>Minimum support</span></li>
         {[...SPEND_TRACK_NAMES, "root"].map((track) => <li key={track} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_1fr_1fr] sm:gap-4">

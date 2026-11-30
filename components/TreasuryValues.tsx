@@ -6,10 +6,10 @@ import { formatVara, DECIMALS } from "@/lib/chain/format";
 import { useTreasurySimulation } from "./TreasurySimulation";
 import { IdentityName } from "./IdentityName";
 
-export type Quote = { usd: number; updatedAt: number };
+export type Quote = { usd: number; updatedAt: number; simulation?: boolean };
 export function useVaraPrice() {
   const simulation = useTreasurySimulation();
-  return useQuery({
+  const live = useQuery({
     enabled: !simulation,
     queryKey: ["vara-usd"],
     queryFn: async (): Promise<Quote> => {
@@ -19,22 +19,28 @@ export function useVaraPrice() {
     },
     staleTime: 120_000,
     refetchInterval: 120_000,
-  }).data;
+  });
+  return simulation ? simulation.quote : live.data;
 }
 export function freshQuote(quote: Quote | undefined) {
-  return quote && Date.now() - quote.updatedAt <= 600_000 ? quote : undefined;
+  return quote && (quote.simulation || Date.now() - quote.updatedAt <= 600_000) ? quote : undefined;
 }
 export function amountUsd(amount: string, quote: Quote) {
   return new BigNumber(amount).shiftedBy(-DECIMALS).times(quote.usd);
 }
+function quoteLabel(quote: Quote) {
+  return quote.simulation
+    ? `Demo rate · 1 VARA = $${quote.usd}`
+    : `CoinGecko · 1 VARA = $${quote.usd} · ${new Date(quote.updatedAt).toLocaleString()}`;
+}
 export function Money({ amount, quote }: { amount: string; quote?: Quote }) {
-  return <span className="tnum" title={quote ? `CoinGecko · 1 VARA = $${quote.usd} · ${new Date(quote.updatedAt).toLocaleString()}` : undefined}>
+  return <span className="tnum" title={quote ? quoteLabel(quote) : undefined}>
     {formatVara(amount, { compact: false })} VARA{quote && ` (≈ $${amountUsd(amount, quote).toFormat(2)})`}
   </span>;
 }
 export function QuoteSource({ quote }: { quote?: Quote }) {
   return <p className="text-xs text-muted">{quote
-    ? `CoinGecko · 1 VARA = $${quote.usd} · ${new Date(quote.updatedAt).toLocaleString()}`
+    ? quoteLabel(quote)
     : "USD quote unavailable. VARA amounts remain available."}</p>;
 }
 export function ExplorerAccount({ address }: { address: string }) {

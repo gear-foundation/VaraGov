@@ -18,9 +18,10 @@ export async function POST(request: Request) {
   }
   const input = await request.json().catch(() => null);
   if (!input || !Number.isSafeInteger(input.revision) || input.revision < 0 ||
-      !["next", "reset"].includes(input.action)) {
+      !["next", "reset"].includes(input.action) ||
+      (input.step !== undefined && (input.action !== "next" || !Number.isSafeInteger(input.step) || input.step < 0))) {
     return reply({ error: "Invalid action or revision" }, 400);
   }
-  const next = await changeSimulation(input.revision, input.action);
+  const next = await changeSimulation(input.revision, input.action, input.step);
   return next ? reply(next) : reply({ error: "The shared run has moved. Try again after refreshing." }, 409);
 }

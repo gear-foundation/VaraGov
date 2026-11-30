@@ -127,14 +127,14 @@ export default function ReferendumPage({
   if (simulation.isError && !simulation.frame) return <ErrorNotice message="Simulation unavailable." onRetry={simulation.refetch} />;
   const frame = simulation.frame;
   if (!frame) return <div className="skeleton h-64" aria-busy="true" />;
-  const { referendum, track, call, content, tally, activeIssuance } = frame;
+  const { referendum, track, call, content, tally, votes, activeIssuance } = frame;
   return <ReferendumView refData={referendum} track={track} proposer={referendum.proposer} content={content}
-    proposal={{ call, anchor: null }} simulation
+    proposal={{ call, anchor: null }} simulation liveVotes={votes}
     history={{ referendum: {
       trackId: track.id, proposer: referendum.proposer, proposalHash: null, proposalLen: null,
       submittedAt: referendum.submittedAt, decidingSince: referendum.decidingSince, decidedAt: referendum.decidedAt,
-      finalTally: { ...tally, electorate: activeIssuance },
-    }, votes: [] }} />;
+      finalTally: referendum.decidingSince !== null ? { ...tally, electorate: activeIssuance } : null,
+    }, votes }} />;
 }
 
 function LiveReferendumPage({ index }: { index: number }) {

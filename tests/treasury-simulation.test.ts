@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { INITIAL_RUN, STEPS, simulationEvent, simulationFrame } from "../lib/simulation/fixtures";
+import { INITIAL_RUN, simulationEvent, simulationFrame } from "../lib/simulation/fixtures";
+import { nextSimulationSteps, STEPS, stepIndex } from "../lib/simulation/stages";
+import { requiredSupport, SPEND_TRACK_NAMES } from "../lib/chain/treasury";
+import { referendumOutlook } from "../lib/chain/referendum-outlook";
+import { canClaim } from "../lib/chain/treasury-spend";
 import { enactmentBlock } from "../lib/chain/referendum-timing";
 
 test("simulation publishes ordered transitions with the same spend as the rendered treasury", () => {
-  const events = STEPS.map((_, step) => simulationEvent({ ...INITIAL_RUN, revision: step + 1, run: 1, step }));
+  const events = STEPS.slice(0, 8).map((_, step) => simulationEvent({ ...INITIAL_RUN, revision: step + 1, run: 1, step }));
   assert.deepEqual(events.map((frame) => frame.events.map((event) => event.kind)), [
     ["Submitted"], ["DecisionStarted"], ["ConfirmStarted"], ["Confirmed"],
     ["Executed", "AssetSpendApproved", "Unbonded"], ["Withdrawn"], ["PaymentFailed"], ["Paid"],
@@ -24,6 +28,54 @@ test("simulation publishes ordered transitions with the same spend as the render
   assert.equal(events[7].treasury.obligations, "0");
 });
 
+test("the demo provides values for every treasury track and keeps Root uncapped", () => {
+  const { treasury, referendum, track } = simulationFrame(INITIAL_RUN);
+  assert.deepEqual(Object.keys(treasury.limits ?? {}), SPEND_TRACK_NAMES);
+  assert.deepEqual(Object.keys(treasury.support), [...SPEND_TRACK_NAMES, "root"]);
+  assert.ok(referendum.snapshot);
+  assert.equal(treasury.support[track.name], requiredSupport(track, referendum.snapshot.activeIssuance));
+});
+
+test("all shared branches advance the block and the preview shows each referendum outcome", () => {
+  const phaseCases = new Set(STEPS.map((stage) => stage.phase));
+  assert.deepEqual([...phaseCases].sort(), [
+    "approved", "cancelled", "confirming", "deciding", "killed", "preparing", "queueing", "rejected", "timedOut",
+  ]);
+  for (const [step, stage] of STEPS.entries()) {
+    const { treasury, referendum, votes, tally, history } = simulationFrame({ ...INITIAL_RUN, step });
+    const capital = votes.reduce((sum, vote) => sum + BigInt(vote.aye ?? 0), BigInt(0));
+    const weighted = votes.reduce((sum, vote) => sum + BigInt(vote.aye ?? 0) * BigInt(vote.conviction ?? 0), BigInt(0));
+    assert.equal(capital.toString(), tally.support, stage.id);
+    assert.equal(weighted.toString(), tally.ayes, stage.id);
+    assert.ok(history.events.every((event) => event.block <= treasury.clock.block), stage.id);
+    assert.equal(referendum.phase, stage.phase);
+    assert.equal(referendum.decidedAt === null, ["preparing", "queueing", "deciding", "confirming"].includes(stage.phase));
+    for (const next of nextSimulationSteps(step)) {
+      assert.ok(STEPS[next].offset > stage.offset, stage.id);
+    }
+  }
+
+  const get = (id: Parameters<typeof stepIndex>[0]) => simulationFrame({ ...INITIAL_RUN, step: stepIndex(id) });
+  assert.equal(referendumOutlook(get("confirmationLost").referendum).state, "below");
+  assert.equal(referendumOutlook(get("confirming").referendum).state, "confirming");
+  const expired = get("expired");
+  assert.equal(expired.treasury.clock.block, expired.treasury.spends[0].expireAt);
+  assert.equal(canClaim(expired.treasury.spends[0], expired.treasury.clock.block), false);
+  assert.equal(expired.treasury.obligations, "0");
+  assert.equal(get("withdrawable").treasury.pool?.unlocking[0].ready, true);
+  assert.equal(get("voided").treasury.spends.length, 0);
+  assert.ok(get("voided").history.events.some((event) => event.kind === "AssetSpendVoided"));
+  assert.ok(get("delayed").treasury.spends[0].validFrom > get("delayed").treasury.clock.block);
+  const mixed = get("mixed");
+  assert.equal(mixed.treasury.spends.length, 3);
+  assert.equal(mixed.history.deposits.length, 9);
+  assert.equal(mixed.fees.length, 14);
+  assert.equal(get("feesOnly").history.deposits.length, 0);
+  assert.ok(get("feesOnly").fees.length);
+  assert.equal(get("unconfigured").history.indexedThrough, null);
+  assert.equal(get("poolUnavailable").treasury.poolUnavailable, true);
+});
+
 test("the simulation state and event feed share an ordered log without a database", async () => {
   const databaseUrl = process.env.DATABASE_URL;
   delete process.env.DATABASE_URL;
@@ -37,7 +89,7 @@ test("the simulation state and event feed share an ordered log without a databas
     ]);
     assert.ok(started);
     assert.equal(duplicate, null);
-    assert.ok(started.revision > 2_147_483_647);
+    assert.ok(started.revision > 0 && started.revision <= 2_147_483_647);
     const advanced = await changeSimulation(started.revision, "next");
     assert.ok(advanced);
     assert.equal(advanced.step, 1);
@@ -46,6 +98,15 @@ test("the simulation state and event feed share an ordered log without a databas
     assert.equal(page.frames.length, 1);
     assert.equal(page.nextCursor, advanced.revision);
     assert.equal((await simulationEvents(page.nextCursor)).frames.length, 0);
+    assert.equal(await changeSimulation(advanced.revision, "next", stepIndex("paid")), null);
+    const rejected = await changeSimulation(advanced.revision, "next", stepIndex("rejected"));
+    assert.ok(rejected);
+    assert.equal(rejected.step, stepIndex("rejected"));
+    assert.equal(await changeSimulation(rejected.revision, "next"), null);
+    const branch = await simulationEvents(advanced.revision);
+    assert.equal(branch.nextCursor, rejected.revision);
+    assert.deepEqual(branch.frames, [simulationEvent(rejected)]);
+    assert.deepEqual(simulationEvent(rejected).events.map((event) => event.kind), ["Rejected"]);
   } finally {
     if (databaseUrl !== undefined) process.env.DATABASE_URL = databaseUrl;
   }
