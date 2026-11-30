@@ -14,7 +14,6 @@ import { SPEND_TRACK_NAMES } from "@/lib/chain/treasury";
 import { displayTrackName } from "@/lib/chain/tracks";
 import type { TreasuryEventDto } from "@/lib/server/treasury-events";
 import { useTreasurySimulation } from "@/components/TreasurySimulation";
-import { DEMO_REF } from "@/lib/simulation/config";
 import { DECIMALS } from "@/lib/chain/format";
 
 function TxLink({ hash }: { hash: string | null | undefined }) {
@@ -46,6 +45,7 @@ function InflowRow({ event, quote, isFee }: { event: TreasuryEventDto; quote?: Q
 
 export default function TreasuryPage() {
   const simulation = useTreasurySimulation();
+  const demo = simulation?.frame;
   const live = useTreasury();
   const history = useTreasuryHistory();
   const [inflowFilter, setInflowFilter] = useState<"transfers" | "fees">("transfers");
@@ -125,10 +125,20 @@ export default function TreasuryPage() {
         <ListChecks className="mt-0.5 shrink-0 text-accent-ink" size={18} aria-hidden />
         <div>
           <p className="font-medium">No approved spends</p>
-          <p className="mt-1 text-sm text-muted">Once a spending proposal passes and executes, its payout window will appear here.</p>
-          <Link className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-accent-ink underline-offset-4 hover:underline" href={simulation ? `/referenda/${DEMO_REF}` : "/referenda"}>
-            {simulation ? "View demo referendum" : "Browse referenda"} <ArrowUpRight size={14} aria-hidden />
-          </Link>
+          {demo ? <>
+            <Link className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-accent-ink underline-offset-4 hover:underline" href={`/referenda/${demo.referendum.index}`}>
+              {demo.content.title} <ArrowUpRight size={14} aria-hidden />
+            </Link>
+            <div className="mt-2" aria-live="polite" aria-atomic="true">
+              <p className="text-sm font-medium">{demo.stage.label}</p>
+              <p className="mt-1 text-sm text-muted" lang="ru">{demo.stage.descriptionRu}</p>
+            </div>
+          </> : <>
+            <p className="mt-1 text-sm text-muted">Once a spending proposal passes and executes, its payout window will appear here.</p>
+            <Link className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-accent-ink underline-offset-4 hover:underline" href="/referenda">
+              Browse referenda <ArrowUpRight size={14} aria-hidden />
+            </Link>
+          </>}
         </div>
       </div>}
       <ul className="divide-y divide-line">{spends.map((spend) => {

@@ -117,11 +117,11 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
       proxies: [], pendingRewards: vara(350),
     },
   };
-  const phase = STEPS[step].phase;
+  const stage = STEPS[step];
   const tally = { ayes: vara(step < 2 ? 150_000 : 9_000_000), nays: vara(120_000), support: vara(step < 2 ? 120_000 : 4_000_000) };
   const activeIssuance = vara(100_000_000);
   const referendum: Referendum = {
-    index: DEMO_REF, trackId: track.id, phase, proposer: beneficiary, proposalHash: null, proposalLen: null, inlineHex: null,
+    index: DEMO_REF, trackId: track.id, phase: stage.phase, proposer: beneficiary, proposalHash: null, proposalLen: null, inlineHex: null,
     submittedAt: BASE_BLOCK, decidingSince: step >= 1 ? blockAt(1) : null,
     confirmingUntil: step === 2 ? blockAt(3) : null, decidedAt: step >= 3 ? blockAt(3) : null,
     decisionDepositWho: step >= 1 ? beneficiary : null, enactment: { type: "after", block: 1_200 },
@@ -143,7 +143,7 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
   const deposits = [event(0, 0, "Transfer", [account(27), TREASURY_ADDRESS, vara(500)], false)];
   const fees = [event(0, 1, "Transfer", [GEAR_BANK_ADDRESS, TREASURY_ADDRESS, "25000000000"], false)];
   const history = { events, deposits, trackingSince: BASE_BLOCK, indexedThrough: block, rewards: null };
-  return { treasury, referendum, track, call, content, tally, activeIssuance, history, fees };
+  return { treasury, referendum, track, call, content, tally, activeIssuance, history, fees, stage };
 }
 
 const REFERENDUM_EVENTS = ["Submitted", "DecisionStarted", "ConfirmStarted", "Confirmed"];
