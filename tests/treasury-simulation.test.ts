@@ -50,3 +50,29 @@ test("the simulation state and event feed share an ordered log without a databas
     if (databaseUrl !== undefined) process.env.DATABASE_URL = databaseUrl;
   }
 });
+
+test("the simulation entry points return a redirect Next.js can resolve after login", async () => {
+  const { NextRequest } = await import("next/server");
+  const { proxy } = await import("../proxy");
+  const previous = {
+    TREASURY_SIMULATION: process.env.TREASURY_SIMULATION,
+    TREASURY_SIMULATION_PASSWORD: process.env.TREASURY_SIMULATION_PASSWORD,
+  };
+  process.env.TREASURY_SIMULATION = "1";
+  process.env.TREASURY_SIMULATION_PASSWORD = "test-password";
+
+  try {
+    const headers = { Authorization: `Basic ${Buffer.from("preview:test-password").toString("base64")}` };
+    for (const path of ["/", "/referenda"]) {
+      const request = new NextRequest(`https://preview.example${path}`, { headers });
+      const response = proxy(request);
+      assert.equal(response.status, 307);
+      assert.equal(response.headers.get("Location"), "https://preview.example/treasury");
+    }
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});

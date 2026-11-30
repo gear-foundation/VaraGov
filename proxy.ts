@@ -13,7 +13,7 @@ export function proxy(request: NextRequest) {
     });
   }
   if (path === "/" || path === "/referenda") {
-    return new NextResponse(null, { status: 307, headers: { ...privateHeaders, Location: "/treasury" } });
+    return NextResponse.redirect(new URL("/treasury", request.url), { headers: privateHeaders });
   }
   if (path !== "/treasury" && path !== `/referenda/${DEMO_REF}` && path !== "/api/simulation/state") {
     return new NextResponse("Not found", { status: 404, headers: privateHeaders });
