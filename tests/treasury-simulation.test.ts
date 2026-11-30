@@ -23,3 +23,30 @@ test("simulation publishes ordered transitions with the same spend as the render
   assert.equal(events[7].treasury.spends[0].status, "attempted");
   assert.equal(events[7].treasury.obligations, "0");
 });
+
+test("the simulation state and event feed share an ordered log without a database", async () => {
+  const databaseUrl = process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  try {
+    const { changeSimulation, readSimulation, simulationEvents } = await import("../lib/server/treasury-simulation");
+    const initial = await readSimulation();
+    assert.equal(initial.revision, 0);
+    const [started, duplicate] = await Promise.all([
+      changeSimulation(initial.revision, "reset"),
+      changeSimulation(initial.revision, "reset"),
+    ]);
+    assert.ok(started);
+    assert.equal(duplicate, null);
+    assert.ok(started.revision > 2_147_483_647);
+    const advanced = await changeSimulation(started.revision, "next");
+    assert.ok(advanced);
+    assert.equal(advanced.step, 1);
+    assert.deepEqual(await readSimulation(), advanced);
+    const page = await simulationEvents(started.revision);
+    assert.equal(page.frames.length, 1);
+    assert.equal(page.nextCursor, advanced.revision);
+    assert.equal((await simulationEvents(page.nextCursor)).frames.length, 0);
+  } finally {
+    if (databaseUrl !== undefined) process.env.DATABASE_URL = databaseUrl;
+  }
+});

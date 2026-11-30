@@ -53,22 +53,21 @@ migrations before starting the web and worker services.
 ## Internal treasury simulation
 
 The `preview/treasury-simulator` branch runs a read-only VaraGov preview with
-one mock grant from submission through payout retry. It uses a dedicated
-Postgres database for the shared run and its event log.
+one mock grant from submission through payout retry.
 
-- Set `TREASURY_SIMULATION=1`, `TREASURY_SIMULATION_PASSWORD` (browser password
-  for user `preview`), `TREASURY_SIMULATION_BOT_TOKEN` (a separate random token),
-  and `DATABASE_URL` (preview Postgres). Apply migration with
-  `npx prisma migrate deploy`, then open `/treasury`.
-- On Railway, create a separate project with Postgres and a web service using
-  the branch's Dockerfile. Set the sandbox variables above on the web service,
-  referencing the private database as `DATABASE_URL=${{Postgres.DATABASE_URL}}`
-  if the database service is named `Postgres`. Railway passes
-  `TREASURY_SIMULATION` to the Docker build argument of the same name. The
-  flag must be set both at build and runtime. Set the Railway Pre-Deploy
-  Command to `/nodejs/bin/node /app/node_modules/prisma/build/index.js migrate deploy`.
-  Generate an HTTPS Railway domain targeting port 3000. The event feed is
-  authenticated.
+- On Railway, create one web service from this branch using its Dockerfile.
+  Set `TREASURY_SIMULATION=1`, `TREASURY_SIMULATION_PASSWORD` (browser password
+  for user `preview`), and `TREASURY_SIMULATION_BOT_TOKEN` (a separate random
+  token). Railway passes `TREASURY_SIMULATION` to the Docker build argument of
+  the same name. The flag must be set both at build and runtime.
+- For a short test, leave `DATABASE_URL` and the Pre-Deploy Command unset.
+  Run one instance and generate an HTTPS Railway domain targeting port 3000.
+  Open `/treasury`. The current run and the latest 1,000 event frames are
+  shared in memory and cleared when the web process restarts or redeploys.
+- For persistent history, optionally add a dedicated Postgres service and
+  set `DATABASE_URL=${{Postgres.DATABASE_URL}}` if the service is named
+  `Postgres`. Set the Railway Pre-Deploy Command to
+  `/nodejs/bin/node /app/node_modules/prisma/build/index.js migrate deploy`.
 - **Preview screen** changes only the browser. **Start run**, **Next step** and
   **Restart run** update the shared run. Restart starts a new run without
   resetting the event cursor. Wallet and live API routes are disabled on the
@@ -78,12 +77,15 @@ Postgres database for the shared run and its event log.
 
 The preview exposes `GET /api/simulation/events?after=<revision>` with
 `Authorization: Bearer <TREASURY_SIMULATION_BOT_TOKEN>`. Start at cursor
-`0` for a new database. The response has `version: 1`, `frames` (up to 50,
+`0` for a new preview. The response has `version: 1`, `frames` (up to 50,
 oldest first), `nextCursor`, and `hasMore`. Each frame has a unique
 `revision`, a `run` and `step`, the simulated block clock, the treasury and
 referendum snapshot, and the events for that step. Block numbers repeat
-between runs. Use `revision` to checkpoint and deduplicate, and poll only
-during test sessions to preserve Railway credits.
+between runs. Use `revision` to checkpoint and deduplicate. Treat cursors
+as opaque safe integers, since in-memory revisions are time-based and can
+have gaps. After a restart press **Start run** to generate fresh events.
+Reset the bot's simulation cursor if you switch between in-memory and
+Postgres storage. Poll only during test sessions to preserve Railway credits.
 
 The monitoring adapter consumes these normalized fixtures, not a Substrate
 RPC response. It must map them to the Treasury alert rules, preserve the

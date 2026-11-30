@@ -17,7 +17,7 @@ export async function POST(request: Request) {
     return reply({ error: "Invalid simulation request" }, 400);
   }
   const input = await request.json().catch(() => null);
-  if (!input || !Number.isInteger(input.revision) || input.revision < 0 ||
+  if (!input || !Number.isSafeInteger(input.revision) || input.revision < 0 ||
       !["next", "reset"].includes(input.action)) {
     return reply({ error: "Invalid action or revision" }, 400);
   }
