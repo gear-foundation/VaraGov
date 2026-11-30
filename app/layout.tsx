@@ -1,4 +1,7 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
+import { TreasurySimulation } from "@/components/TreasurySimulation";
+import { simulationEnabled } from "@/lib/server/treasury-simulation-auth";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 import { Providers } from "@/components/Providers";
@@ -37,7 +40,9 @@ export const metadata: Metadata = {
 
 const themeInit = `try{if(localStorage.theme==="dark")document.documentElement.classList.add("dark")}catch(e){}`;
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const simulation = simulationEnabled();
+  if (simulation) await connection();
   return (
     <html
       lang="en"
@@ -47,10 +52,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
         <div className="scene" aria-hidden />
-        <Providers>
-          <Header />
+        <Providers simulation={simulation}>
+          <Header simulation={simulation} />
           <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8">
-            {children}
+            {simulation ? <TreasurySimulation>{children}</TreasurySimulation> : children}
           </main>
         </Providers>
       </body>

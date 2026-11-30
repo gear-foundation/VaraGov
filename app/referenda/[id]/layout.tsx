@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { simulationEnabled } from "@/lib/server/treasury-simulation-auth";
 import { getTokenReferendumShareData } from "@/lib/server/share-metadata";
 
 type Props = {
@@ -7,6 +8,7 @@ type Props = {
 };
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
+  if (simulationEnabled()) return { title: "Treasury simulation", robots: { index: false, follow: false } };
   const { id } = await params;
   const index = Number(id);
   const data = await getTokenReferendumShareData(index);

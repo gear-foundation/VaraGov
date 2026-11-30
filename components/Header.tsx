@@ -88,22 +88,22 @@ function NavLink({
   );
 }
 
-export function Header() {
+export function Header({ simulation = false }: { simulation?: boolean }) {
   const pathname = usePathname();
   const isFellowship = pathname === "/fellowship" || pathname.startsWith("/fellowship/");
 
   return (
     <header className="rule-double sticky top-0 z-(--z-sticky) bg-surface/90 shadow-[0_8px_24px_-24px_var(--ink)] backdrop-blur-md">
       <div className="relative mx-auto flex h-14 w-full max-w-5xl items-center gap-2 px-3 sm:gap-4 sm:px-4">
-        <Link href="/referenda" aria-label="VaraGov home" className="sm:mr-2">
+        <Link href={simulation ? "/treasury" : "/referenda"} aria-label="VaraGov home" className="sm:mr-2">
           <span className="sm:hidden">
             <LogoMark size={26} />
           </span>
           <span className="hidden sm:block">
-            <Logo />
+            {simulation ? <LogoMark /> : <Logo />}
           </span>
         </Link>
-        <nav className="flex items-center gap-0.5 sm:gap-1">
+        {!simulation && <nav className="flex items-center gap-0.5 sm:gap-1">
           <NavLink href="/referenda" activePrefixes={["/fellowship"]}>
             <span className="sm:hidden">Gov</span>
             <span className="hidden sm:inline">Governance</span>
@@ -116,16 +116,16 @@ export function Header() {
             <ListChecks size={17} className="sm:hidden" aria-hidden="true" />
             <span className="sr-only sm:not-sr-only">My votes</span>
           </NavLink>
-        </nav>
+        </nav>}
         <div className="ml-auto flex items-center gap-1.5 max-sm:absolute max-sm:right-3 sm:gap-2.5">
-          <BlockIndicator />
-          {!isFellowship && (
+          {!simulation && <BlockIndicator />}
+          {!simulation && !isFellowship && (
             <Link href="/new" className="btn btn-primary h-9 !px-3.5">
               <Plus size={15} strokeWidth={2.5} />
               <span className="hidden sm:inline">New proposal</span>
             </Link>
           )}
-          <WalletButton />
+          {!simulation && <WalletButton />}
           <ThemeToggle />
         </div>
       </div>

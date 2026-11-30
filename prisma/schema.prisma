@@ -123,3 +123,11 @@ model TreasuryHistoryCursor {
   fromBlock Int
   lastBlock Int
 }
+
+model TreasurySimulationRevision {
+  revision  Int      @id
+  run       Int
+  step      Int
+  startedAt DateTime
+  payload   Json
+}

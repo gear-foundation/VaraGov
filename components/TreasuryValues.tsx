@@ -3,11 +3,14 @@
 import BigNumber from "bignumber.js";
 import { useQuery } from "@tanstack/react-query";
 import { formatVara, DECIMALS } from "@/lib/chain/format";
+import { useTreasurySimulation } from "./TreasurySimulation";
 import { IdentityName } from "./IdentityName";
 
 export type Quote = { usd: number; updatedAt: number };
 export function useVaraPrice() {
+  const simulation = useTreasurySimulation();
   return useQuery({
+    enabled: !simulation,
     queryKey: ["vara-usd"],
     queryFn: async (): Promise<Quote> => {
       const response = await fetch("/api/vara-price");
@@ -35,6 +38,8 @@ export function QuoteSource({ quote }: { quote?: Quote }) {
     : "USD quote unavailable. VARA amounts remain available."}</p>;
 }
 export function ExplorerAccount({ address }: { address: string }) {
+  const simulation = useTreasurySimulation();
+  if (simulation) return <IdentityName address={address} />;
   return <a className="text-accent-ink underline decoration-accent/40 underline-offset-2" href={`https://vara.subscan.io/account/${encodeURIComponent(address)}`} target="_blank" rel="noreferrer"><IdentityName address={address} /></a>;
 }
 

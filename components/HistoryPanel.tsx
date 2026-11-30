@@ -40,9 +40,10 @@ export type HistoryDto = {
   votes: VoteDto[];
 };
 
-export function useHistory(index: number) {
+export function useHistory(index: number, enabled = true) {
   return useQuery({
     queryKey: ["history", index],
+    enabled,
     queryFn: async (): Promise<HistoryDto> => {
       const res = await fetch(`/api/referenda/${index}`);
       if (!res.ok) throw new Error("Could not load referendum history.");
@@ -463,12 +464,15 @@ export function HistoryPanel({
   index,
   track,
   outcome,
+  simulationHistory,
 }: {
   index: number;
   track?: TrackInfo;
   outcome?: Phase;
+  simulationHistory?: HistoryDto;
 }) {
-  const { data } = useHistory(index);
+  const query = useHistory(index, !simulationHistory);
+  const data = simulationHistory ?? query.data;
   const tally = data?.referendum?.finalTally;
   if (!tally) return null;
   const approval = approvalFraction(new BN(tally.ayes), new BN(tally.nays));

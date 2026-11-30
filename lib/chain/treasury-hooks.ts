@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useTreasurySimulation } from "@/components/TreasurySimulation";
 import type { TreasurySnapshot } from "../server/treasury";
 import type { TreasuryEventDto } from "../server/treasury-events";
 
@@ -11,26 +12,38 @@ async function read<T>(url: string): Promise<T> {
 }
 
 export function useTreasury(enabled = true) {
-  return useQuery({
+  const simulation = useTreasurySimulation();
+  const query = useQuery({
     queryKey: ["treasury"], queryFn: () => read<TreasurySnapshot>("/api/treasury"),
-    enabled, refetchInterval: 12_000, staleTime: 6_000,
+    enabled: !simulation && enabled, refetchInterval: 12_000, staleTime: 6_000,
   });
+  return simulation ? { ...simulation, data: simulation.frame?.treasury } : query;
 }
 export function useTreasuryHistory(index?: number) {
-  return useQuery({
+  const simulation = useTreasurySimulation();
+  const query = useQuery({
     queryKey: ["treasury-history", index],
     queryFn: () => read<{ events: TreasuryEventDto[]; deposits: TreasuryEventDto[]; trackingSince: number | null; indexedThrough: number | null; rewards: { total: string; month: string; latest: string | null } | null }>(
       index === undefined ? "/api/treasury/history" : `/api/treasury/history?ref=${index}`,
     ),
+    enabled: !simulation,
     refetchInterval: 20_000,
   });
+  if (!simulation) return query;
+  const history = simulation.frame?.history;
+  const data = history && index !== undefined
+    ? { ...history, events: history.events.filter((event) => event.refIndex === index) }
+    : history;
+  return { ...simulation, data };
 }
 
 export function useTreasuryFees(enabled: boolean) {
-  return useQuery({
+  const simulation = useTreasurySimulation();
+  const query = useQuery({
     queryKey: ["treasury-history", "fees"],
     queryFn: () => read<{ fees: TreasuryEventDto[] }>("/api/treasury/history?inflows=fees"),
-    enabled,
+    enabled: !simulation && enabled,
     refetchInterval: 20_000,
   });
+  return simulation ? { ...simulation, data: simulation.frame && { fees: simulation.frame.fees } } : query;
 }

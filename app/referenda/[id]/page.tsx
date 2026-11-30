@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { use, useState } from "react";
+import type { BN } from "@polkadot/util";
 import { useQueryClient } from "@tanstack/react-query";
 import { hexToString, isHex } from "@polkadot/util";
 import { ArrowLeft, FilePenLine } from "lucide-react";
@@ -13,12 +14,14 @@ import { EditContent } from "@/components/EditContent";
 import { Comments } from "@/components/Comments";
 import {
   HistoryPanel,
+  type HistoryDto,
+  type VoteDto,
   TallyPanel,
   VoteStatistics,
   useHistory,
 } from "@/components/HistoryPanel";
 import { Markdown } from "@/components/Markdown";
-import { useContent } from "@/lib/content";
+import { useContent, type RefContent } from "@/lib/content";
 import {
   useActiveIssuance,
   useReferendum,
@@ -33,7 +36,9 @@ import {
   formatVara,
 } from "@/lib/chain/format";
 import { referendumOutlook } from "@/lib/chain/referendum-outlook";
-import { ONGOING_PHASES } from "@/lib/chain/referenda";
+import { ONGOING_PHASES, type Referendum } from "@/lib/chain/referenda";
+import type { TrackInfo } from "@/lib/chain/tracks";
+import { useTreasurySimulation } from "@/components/TreasurySimulation";
 import { PHASE_LABEL, StatusPill, TrackBadge } from "@/components/referenda";
 import { CurveChart } from "@/components/CurveChart";
 import { ReferendumTreasury } from "@/components/ReferendumTreasury";
@@ -116,10 +121,23 @@ export default function ReferendumPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  const simulation = useTreasurySimulation();
   const index = Number(id);
-  const [voteOpen, setVoteOpen] = useState(false);
-  const [editOpen, setEditOpen] = useState(false);
-  const { account } = useWallet();
+  if (!simulation) return <LiveReferendumPage index={index} />;
+  if (simulation.isError && !simulation.frame) return <ErrorNotice message="Simulation unavailable." onRetry={simulation.refetch} />;
+  const frame = simulation.frame;
+  if (!frame) return <div className="skeleton h-64" aria-busy="true" />;
+  const { referendum, track, call, content, tally, activeIssuance } = frame;
+  return <ReferendumView refData={referendum} track={track} proposer={referendum.proposer} content={content}
+    proposal={{ call, anchor: null }} simulation
+    history={{ referendum: {
+      trackId: track.id, proposer: referendum.proposer, proposalHash: null, proposalLen: null,
+      submittedAt: referendum.submittedAt, decidingSince: referendum.decidingSince, decidedAt: referendum.decidedAt,
+      finalTally: { ...tally, electorate: activeIssuance },
+    }, votes: [] }} />;
+}
+
+function LiveReferendumPage({ index }: { index: number }) {
   const {
     data: content,
     error: contentError,
@@ -155,8 +173,6 @@ export default function ReferendumPage({
         }
       : ref;
   const { data: proposal } = useTokenProposal(refForCall, true, true);
-  const call = proposal?.call;
-  const remark = readableRemark(call?.root);
 
   if (!Number.isInteger(index) || index < 0) {
     return <p className="text-muted">Invalid referendum index.</p>;
@@ -181,9 +197,32 @@ export default function ReferendumPage({
   // For finished referenda track/proposer are pruned from state — the indexer DB has them.
   const trackId = ref.trackId ?? history?.referendum?.trackId ?? null;
   const proposer = ref.proposer ?? history?.referendum?.proposer ?? null;
+  return <ReferendumView refData={ref} proposer={proposer} track={ref.snapshot?.track ?? tracks?.find((t) => t.id === trackId)}
+    content={content} contentError={contentError} refetchContent={refetchContent} proposal={proposal}
+    history={history} historyError={historyError} refetchHistory={refetchHistory}
+    liveVotes={liveVotes} liveVotesPending={liveVotesPending} liveVotesError={liveVotesError}
+    refetchLiveVotes={refetchLiveVotes} fallbackIssuance={fallbackIssuance} />;
+}
+
+function ReferendumView({
+  refData: ref, proposer, track, content, contentError, refetchContent, proposal, history, historyError,
+  refetchHistory, liveVotes, liveVotesPending, liveVotesError, refetchLiveVotes, fallbackIssuance, simulation = false,
+}: {
+  refData: Referendum; proposer: string | null; track?: TrackInfo;
+  content?: RefContent; contentError?: Error | null; refetchContent?: () => unknown;
+  proposal?: ReturnType<typeof useTokenProposal>["data"];
+  history?: HistoryDto; historyError?: Error | null; refetchHistory?: () => unknown;
+  liveVotes?: VoteDto[]; liveVotesPending?: boolean; liveVotesError?: Error | null;
+  refetchLiveVotes?: () => unknown; fallbackIssuance?: BN; simulation?: boolean;
+}) {
+  const [voteOpen, setVoteOpen] = useState(false);
+  const [editOpen, setEditOpen] = useState(false);
+  const { account } = useWallet();
+  const index = ref.index;
+  const call = proposal?.call;
+  const remark = readableRemark(call?.root);
   const contentProposer = proposer ?? content?.proposer ?? null;
-  const canEditContent = sameAccount(account?.address, contentProposer);
-  const track = ref.snapshot?.track ?? tracks?.find((t) => t.id === trackId);
+  const canEditContent = !simulation && sameAccount(account?.address, contentProposer);
   const issuance = ref.snapshot?.activeIssuance;
   const isOngoing = ONGOING_PHASES.includes(ref.phase);
   const approval = ref.tally ? approvalFraction(ref.tally.ayes, ref.tally.nays) : null;
@@ -195,8 +234,8 @@ export default function ReferendumPage({
 
   return (
     <div className="anim-rise">
-      <Link href="/referenda" className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink">
-        <ArrowLeft size={15} aria-hidden /> Referenda
+      <Link href={simulation ? "/treasury" : "/referenda"} className="mb-4 inline-flex items-center gap-1.5 text-sm text-muted hover:text-ink">
+        <ArrowLeft size={15} aria-hidden /> {simulation ? "Treasury" : "Referenda"}
       </Link>
       <header className="rule-double relative pb-5">
         {!isOngoing && (
@@ -246,16 +285,16 @@ export default function ReferendumPage({
           conditions={
             <div className={track && isOngoing ? "grid items-start gap-4 lg:grid-cols-2" : "space-y-4"}>
               <div className="space-y-3">
-                {!isOngoing && <HistoryPanel index={ref.index} track={track} outcome={ref.phase} />}
+                {!isOngoing && <HistoryPanel index={ref.index} track={track} outcome={ref.phase} simulationHistory={simulation ? history : undefined} />}
                 {ref.tally && <TallyPanel tally={ref.tally} approval={approval} support={support}
                   approvalThreshold={approvalThreshold} supportThreshold={supportThreshold}
-                  live outlook={outlook} issuance={issuance} onVote={() => setVoteOpen(true)} />}
+                  live outlook={outlook} issuance={issuance} onVote={simulation ? undefined : () => setVoteOpen(true)} />}
                 {track && issuance && ref.tally && outlook.supportThreshold !== null && <p className="text-sm text-muted">
                   Support · {formatVara(ref.tally.support)} of {formatVara(requiredSupport(track, issuance, outlook.progress))} VARA required at this block.
                 </p>}
                 {isOngoing && !ref.decisionDepositWho && <div className="rounded-lg bg-warn/10 p-3 text-sm text-warn">
                   Decision deposit required · {track ? `${formatVara(track.decisionDeposit)} VARA` : "amount unavailable"}.
-                  <DecisionDepositButton refIndex={ref.index} />
+                  {!simulation && <DecisionDepositButton refIndex={ref.index} />}
                 </div>}
               </div>
               {track && isOngoing && <section className="panel min-w-0 p-4">
@@ -272,7 +311,7 @@ export default function ReferendumPage({
             <div className="mb-3">
               <ErrorNotice
                 message={humanizeReadError("the title and description")}
-                onRetry={() => void refetchContent()}
+                onRetry={() => void refetchContent?.()}
                 compact
               />
             </div>
@@ -311,7 +350,7 @@ export default function ReferendumPage({
                 <FilePenLine size={15} />
                 {content?.title ? "Edit title & description" : "Add title & description"}
               </button>
-            ) : !contentError && !content?.title ? (
+            ) : !simulation && !contentError && !content?.title ? (
               <p className="mt-3 text-xs text-muted">
                 {account
                   ? "Only the on-chain proposer can add the title and description."
@@ -329,7 +368,7 @@ export default function ReferendumPage({
                 isOngoing ? "live voter data" : "historical voting data",
               )}
               onRetry={() =>
-                void (isOngoing ? refetchLiveVotes() : refetchHistory())
+                void (isOngoing ? refetchLiveVotes?.() : refetchHistory?.())
               }
               compact
             />
@@ -348,7 +387,7 @@ export default function ReferendumPage({
         )}
 
 
-      <Comments refIndex={ref.index} />
+      {!simulation && <Comments refIndex={ref.index} />}
       {voteOpen && <VotePopup referendum={ref} onClose={() => setVoteOpen(false)} />}
       {editOpen && <EditContent referendum={ref} existing={content ?? null} onClose={() => setEditOpen(false)} />}
     </div>

@@ -13,6 +13,8 @@ import { useTreasury, useTreasuryFees, useTreasuryHistory } from "@/lib/chain/tr
 import { SPEND_TRACK_NAMES } from "@/lib/chain/treasury";
 import { displayTrackName } from "@/lib/chain/tracks";
 import type { TreasuryEventDto } from "@/lib/server/treasury-events";
+import { useTreasurySimulation } from "@/components/TreasurySimulation";
+import { DEMO_REF } from "@/lib/simulation/config";
 import { DECIMALS } from "@/lib/chain/format";
 
 function TxLink({ hash }: { hash: string | null | undefined }) {
@@ -43,6 +45,7 @@ function InflowRow({ event, quote, isFee }: { event: TreasuryEventDto; quote?: Q
 }
 
 export default function TreasuryPage() {
+  const simulation = useTreasurySimulation();
   const live = useTreasury();
   const history = useTreasuryHistory();
   const [inflowFilter, setInflowFilter] = useState<"transfers" | "fees">("transfers");
@@ -76,11 +79,11 @@ export default function TreasuryPage() {
             <ExplorerAccount address={treasury.address} />
             <span className="inline-flex items-center gap-1.5 tnum">
               <span className={`size-1.5 rounded-full ${live.isError ? "bg-warn" : "live-dot bg-aye"}`} aria-hidden />
-              Finalized block #{clock.block.toLocaleString()}
+              {simulation ? "Simulated block" : "Finalized block"} #{clock.block.toLocaleString()}
             </span>
           </p>
         </div>
-        <Link href="/new?type=treasury" className="btn btn-primary"><Coins size={16} aria-hidden /> Request funding <ArrowRight size={14} aria-hidden /></Link>
+        {!simulation && <Link href="/new?type=treasury" className="btn btn-primary"><Coins size={16} aria-hidden /> Request funding <ArrowRight size={14} aria-hidden /></Link>}
       </div>
     </header>
     {live.isError && <ErrorNotice message="The snapshot could not be refreshed." onRetry={() => void live.refetch()} />}
@@ -123,8 +126,8 @@ export default function TreasuryPage() {
         <div>
           <p className="font-medium">No approved spends</p>
           <p className="mt-1 text-sm text-muted">Once a spending proposal passes and executes, its payout window will appear here.</p>
-          <Link className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-accent-ink underline-offset-4 hover:underline" href="/referenda">
-            Browse referenda <ArrowUpRight size={14} aria-hidden />
+          <Link className="mt-2 inline-flex items-center gap-1 text-sm font-medium text-accent-ink underline-offset-4 hover:underline" href={simulation ? `/referenda/${DEMO_REF}` : "/referenda"}>
+            {simulation ? "View demo referendum" : "Browse referenda"} <ArrowUpRight size={14} aria-hidden />
           </Link>
         </div>
       </div>}
@@ -134,6 +137,7 @@ export default function TreasuryPage() {
         const status = payment?.kind === "Paid" || spend.status === "attempted" ? "Paid"
           : spend.status === "unknown" ? "Payment state unavailable"
           : clock.block >= spend.expireAt ? "Expired" : clock.block < spend.validFrom ? "Not yet payable"
+          : spend.status === "failed" ? "Payout failed · retry available"
           : BigInt(treasury.free) >= BigInt(spend.amount) ? "Ready for payout"
           : pool?.unlocking.some((item) => item.amount && BigInt(item.amount) > BigInt(0)) ? "Waiting for funds from the pool" : "Insufficient liquid funds";
         const tone = status === "Paid" || status === "Ready for payout" ? "text-aye" : status === "Expired" ? "text-nay" : "text-warn";

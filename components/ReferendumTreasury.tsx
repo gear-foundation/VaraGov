@@ -19,6 +19,7 @@ import type { RefContent } from "@/lib/content";
 import type { Referendum, DecodedCall } from "@/lib/chain/referenda";
 import type { TrackInfo } from "@/lib/chain/tracks";
 import type { ReferendumOutlook } from "@/lib/chain/referendum-outlook";
+import { useTreasurySimulation } from "./TreasurySimulation";
 import { CallViewer } from "./CallViewer";
 import { ExplorerAccount, LedgerAmount, Money, QuoteSource, freshQuote, useVaraPrice, type Quote } from "./TreasuryValues";
 
@@ -102,6 +103,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
   conditions: ReactNode; application: ReactNode;
   historicalTiming?: { submittedAt: number | null; decidingSince: number | null } | null;
 }) {
+  const simulation = useTreasurySimulation();
   const summary = proposalSummary(call?.root, track?.name);
   const { data: treasury } = useTreasury();
   const history = useTreasuryHistory(referendum.index);
@@ -161,7 +163,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
         {results.some((event) => event.kind === "NestedFailure") ? <ul className="text-nay">
           {results.filter((event) => event.kind === "NestedFailure").map((event) => <li key={`${event.block}:${event.ordinal}`}>Nested call failed · {event.data.join(" · ")}</li>)}
         </ul> : results.some((event) => event.kind === "ExecutionFailed") ? <p className="text-nay">Enactment failed.</p>
-          : results.some((event) => event.kind === "Executed") ? <p className="inline-flex items-center gap-1.5 text-aye"><BadgeCheck size={16} aria-hidden /> Execution recorded on chain.</p>
+          : results.some((event) => event.kind === "Executed") ? <p className="inline-flex items-center gap-1.5 text-aye"><BadgeCheck size={16} aria-hidden /> {simulation ? "Simulated execution recorded." : "Execution recorded on chain."}</p>
           : referendum.phase === "approved" ? <p className="text-muted">{history.isError ? "Execution history unavailable." : "Approved · execution result has not been verified."}</p> : null}
       </div>
       {call && <details open={summary.complex || (summary.spends.length === 0 && summary.kind !== "Text proposal") ? true : undefined}
@@ -220,6 +222,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           : clock && clock.block >= expires ? "Expired"
           : clock && clock.block < validFrom ? "Awaiting payout window"
           : spend?.status === "unknown" ? "Payment state unavailable"
+          : spend?.status === "failed" ? "Payout failed · retry available"
           : spend && treasury ? BigInt(treasury.free) >= BigInt(spend.amount) ? "Ready for payout" : "Awaiting available funds"
           : "Current status unavailable";
         return <article key={event.spendIndex} className="mt-3 border-t border-line pt-3 text-sm">
@@ -227,7 +230,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           <p><Money amount={event.data[2]} quote={quote} /> · <ExplorerAccount address={event.data[3]} /></p>
           <p className="text-xs text-muted">Payable from {estimated(validFrom)} · Expires {estimated(expires)}</p>
           {paid?.txHash && <a className="text-accent-ink underline" href={`https://vara.subscan.io/extrinsic/${paid.txHash}`} target="_blank" rel="noreferrer">Payout transaction</a>}
-          {!paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
+          {!simulation && !paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
         </article>;
       })}
     </section>}
