@@ -19,15 +19,39 @@ const vara = (amount: number) => (BigInt(amount) * BigInt(10) ** BigInt(DECIMALS
 const amount = vara(20_000);
 
 export const STEPS = [
-  { label: "Awaiting decision deposit", offset: 100, phase: "preparing" },
-  { label: "Voting", offset: 350, phase: "deciding" },
-  { label: "Confirming", offset: 600, phase: "confirming" },
-  { label: "Approved · awaiting enactment", offset: 1_800, phase: "approved" },
-  { label: "Awaiting pool withdrawal", offset: 3_000, phase: "approved" },
-  { label: "Ready for payout", offset: 5_000, phase: "approved" },
-  { label: "Payout failed", offset: 5_100, phase: "approved" },
-  { label: "Paid after retry", offset: 5_200, phase: "approved" },
-] as const satisfies readonly { label: string; offset: number; phase: Phase }[];
+  {
+    label: "Awaiting decision deposit", offset: 100, phase: "preparing",
+    descriptionRu: "Заявка подана. Для перехода к голосованию нужно внести залог.",
+  },
+  {
+    label: "Voting", offset: 350, phase: "deciding",
+    descriptionRu: "Идёт голосование. Для одобрения нужно достичь порогов одобрения и поддержки.",
+  },
+  {
+    label: "Confirming", offset: 600, phase: "confirming",
+    descriptionRu: "Оба порога достигнуты. Они должны удерживаться до конца периода подтверждения.",
+  },
+  {
+    label: "Approved · awaiting enactment", offset: 1_800, phase: "approved",
+    descriptionRu: "Референдум одобрен. Сеть должна исполнить решение и зарегистрировать расход казны.",
+  },
+  {
+    label: "Awaiting pool withdrawal", offset: 3_000, phase: "approved",
+    descriptionRu: "Расход зарегистрирован, но свободных средств казны пока не хватает. Часть средств выводится из стейкинг-пула.",
+  },
+  {
+    label: "Ready for payout", offset: 5_000, phase: "approved",
+    descriptionRu: "Свободных средств достаточно и окно выплаты открыто. Получатель может запросить выплату.",
+  },
+  {
+    label: "Payout failed", offset: 5_100, phase: "approved",
+    descriptionRu: "Попытка выплаты завершилась ошибкой. Её можно повторить до закрытия окна выплаты.",
+  },
+  {
+    label: "Paid after retry", offset: 5_200, phase: "approved",
+    descriptionRu: "Повторная попытка успешна. Средства перечислены получателю.",
+  },
+] as const satisfies readonly { label: string; offset: number; phase: Phase; descriptionRu: string }[];
 
 export type SimulationRun = { revision: number; run: number; step: number; startedAt: string };
 export const INITIAL_RUN: SimulationRun = { revision: 0, run: 0, step: 0, startedAt: "2026-11-30T09:00:00.000Z" };

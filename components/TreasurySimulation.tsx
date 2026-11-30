@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useId, useMemo, useState, type ReactNode } from "react";
 import { STEPS, simulationFrame, type SimulationRun } from "@/lib/simulation/fixtures";
 import { DEMO_REF } from "@/lib/simulation/config";
 
@@ -23,6 +23,9 @@ export function useTreasurySimulation() {
 export function TreasurySimulation({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [previewStep, setPreviewStep] = useState<number | null>(null);
+  const [showStatusHelp, setShowStatusHelp] = useState(false);
+  const previewId = useId();
+  const statusHelpId = useId();
   const shared = useQuery({
     queryKey: key,
     queryFn: async (): Promise<SimulationRun> => {
@@ -64,16 +67,28 @@ export function TreasurySimulation({ children }: { children: ReactNode }) {
         </nav>
       </div>
       {run && <>
-        <label className="flex flex-wrap items-center gap-2 text-sm">
-          <span>Preview screen</span>
-          <select className="input w-full max-w-sm" value={previewStep ?? ""} onChange={(event) => {
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
+          <label htmlFor={previewId}>Preview screen</label>
+          <button type="button" className="btn btn-ghost size-8 !rounded-full !p-0 text-accent-ink"
+            lang="ru" aria-label="Что означают статусы" aria-expanded={showStatusHelp} aria-controls={statusHelpId}
+            onClick={() => setShowStatusHelp((visible) => !visible)}>?</button>
+          <select id={previewId} className="input w-full max-w-sm" value={previewStep ?? ""} onChange={(event) => {
             change.reset();
             setPreviewStep(event.target.value === "" ? null : Number(event.target.value));
           }}>
             <option value="">Follow shared run</option>
             {STEPS.map((step, index) => <option value={index} key={step.label}>{step.label}</option>)}
           </select>
-        </label>
+        </div>
+        <div id={statusHelpId} hidden={!showStatusHelp} lang="ru" className="panel p-4 text-sm">
+          <h3 className="font-semibold">Что означают статусы</h3>
+          <dl className="mt-2 divide-y divide-line">
+            {STEPS.map((step) => <div key={step.label} className="grid gap-x-4 gap-y-1 py-2 sm:grid-cols-[minmax(0,14rem)_1fr]">
+              <dt lang="en" className="font-medium">{step.label}</dt>
+              <dd className="text-muted">{step.descriptionRu}</dd>
+            </div>)}
+          </dl>
+        </div>
         <div className="flex flex-wrap items-center gap-2">
           <button type="button" className="btn btn-primary" disabled={change.isPending || run.run === 0 || run.step >= STEPS.length - 1}
             onClick={() => change.mutate("next")}>Next step</button>
