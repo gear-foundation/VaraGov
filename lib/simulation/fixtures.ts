@@ -21,6 +21,8 @@ const account = (byte: number) => encodeAddress(new Uint8Array(32).fill(byte), S
 const beneficiary = account(23);
 const vara = (amount: number) => (BigInt(amount) * BigInt(10) ** BigInt(DECIMALS)).toString();
 const amount = vara(20_000);
+const stakedTranche = 50_000_000;
+const poolWithdrawal = 22_500;
 
 export type SimulationRun = { revision: number; run: number; step: number; startedAt: string };
 export const INITIAL_RUN: SimulationRun = { revision: 0, run: 0, step: 0, startedAt: "2026-11-30T09:00:00.000Z" };
@@ -111,12 +113,12 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
     spends, free, obligations,
     remaining: (BigInt(free) - BigInt(obligations)).toString(),
     support: isEmpty ? {} : demoSupport, payoutPeriod: PAYOUT_PERIOD,
-    infrastructure: isEmpty ? null : { usd: 1_500, due: "2027-01-31" },
+    infrastructure: isEmpty ? null : { usd: 18_000, due: "2027-09-30" },
     multisig: isEmpty ? null : { address: account(40), threshold: 2, signers: [account(41), account(42), account(43)] },
     poolUnavailable,
     pool: isEmpty || poolUnavailable ? null : {
-      id: 7, balance: vara(hasPoolFunds ? 477_500 : 500_000),
-      unlocking: hasPoolFunds && !funded ? [{ era: 12, amount: vara(22_500), ready: era >= 12 }] : [],
+      id: 7, balance: vara(stakedTranche - (hasPoolFunds ? poolWithdrawal : 0)),
+      unlocking: hasPoolFunds && !funded ? [{ era: 12, amount: vara(poolWithdrawal), ready: era >= 12 }] : [],
       era, activeIndex: era,
       activeStart: stamp(at(ENACTMENT_OFFSET + (era - 11) * 2_000)), blocksPerEra: 2_000,
       atBlock: block, state: "Open", roles: null, members: 1, claimPermission: "Permissioned",
@@ -165,8 +167,8 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
     ...(isPaid ? [event(stage.offset, 0, "Paid", [String(SPEND)], true, true)] : []),
     ...(isVoided ? [event(stage.offset, 0, "AssetSpendVoided", [String(SPEND)], true, true)] : []),
     ...(stage.id === "failed" || stage.id === "paidRetry" ? [event(5_100, 0, "PaymentFailed", [String(SPEND)], true, true)] : []),
-    ...(funded ? [event(withdrawOffset, 0, "Withdrawn", [TREASURY_ADDRESS, "7", vara(22_500)])] : []),
-    ...(hasPoolFunds ? [event(ENACTMENT_OFFSET, 2, "Unbonded", [TREASURY_ADDRESS, "7", vara(22_500), "22500", "12"])] : []),
+    ...(funded ? [event(withdrawOffset, 0, "Withdrawn", [TREASURY_ADDRESS, "7", vara(poolWithdrawal)])] : []),
+    ...(hasPoolFunds ? [event(ENACTMENT_OFFSET, 2, "Unbonded", [TREASURY_ADDRESS, "7", vara(poolWithdrawal), "22500", "12"])] : []),
     ...(hasSpend ? [
       event(ENACTMENT_OFFSET, 1, "AssetSpendApproved", [String(SPEND), "Native", amount, beneficiary, String(validFrom), String(expireAt)], true, true),
       event(ENACTMENT_OFFSET, 0, "Executed", []),
@@ -204,7 +206,7 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
     events, deposits, trackingSince: isEmpty ? null : BASE_BLOCK, indexedThrough: isEmpty ? null : block,
     rewards: isEmpty ? null : { total: vara(150), month: vara(stage.offset > 30 * 86400_000 / BLOCK_MS ? 0 : 150), latest: new Date(stamp(at(stageAt(0).offset))).toISOString() },
   };
-  return { treasury, referendum, track, call: demoCall, content, tally, votes, activeIssuance, history, fees, stage, quoteUsd: isEmpty ? null : 0.012 };
+  return { treasury, referendum, track, call: demoCall, content, tally, votes, activeIssuance, history, fees, stage, quoteUsd: isEmpty ? null : 0.0004 };
 }
 
 export function simulationEvent(run: SimulationRun) {

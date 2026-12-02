@@ -76,6 +76,19 @@ test("all shared branches advance the block and the preview shows each referendu
   assert.equal(get("poolUnavailable").treasury.poolUnavailable, true);
 });
 
+test("the demo uses the first staking tranche and infrastructure estimate", () => {
+  const start = simulationFrame(INITIAL_RUN);
+  const unlocking = simulationFrame({ ...INITIAL_RUN, step: stepIndex("unlocking") });
+  assert.equal(start.quoteUsd, 0.0004);
+  assert.equal(start.treasury.pool?.balance, "50000000000000000000");
+  assert.deepEqual(start.treasury.infrastructure, { usd: 18_000, due: "2027-09-30" });
+  assert.ok(start.treasury.pool && unlocking.treasury.pool);
+  assert.equal(
+    BigInt(unlocking.treasury.pool.balance) + BigInt(unlocking.treasury.pool.unlocking[0].amount ?? 0),
+    BigInt(start.treasury.pool.balance),
+  );
+});
+
 test("the simulation state and event feed share an ordered log without a database", async () => {
   const databaseUrl = process.env.DATABASE_URL;
   delete process.env.DATABASE_URL;

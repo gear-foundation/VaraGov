@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import BigNumber from "bignumber.js";
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, ChevronDown, Coins, Landmark, ListChecks, ScrollText } from "lucide-react";
 import { Guilloche } from "@/components/Guilloche";
@@ -25,6 +25,39 @@ const SECTION_LINKS = [
   ["infrastructure", "Infrastructure"], ["limits", "Track limits"], ["activity", "Inflows"],
 ] as const;
 
+type TreasurySection = typeof SECTION_LINKS[number][0];
+const defaultSection: TreasurySection = "spends";
+
+function subscribeToSection(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function sectionFromHash(): TreasurySection {
+  const hash = window.location.hash;
+  return SECTION_LINKS.find(([id]) => hash === `#${id}`)?.[0] ?? defaultSection;
+}
+
+function selectSection(id: TreasurySection) {
+  if (window.location.hash === `#${id}`) return;
+  window.history.pushState(null, "", `#${id}`);
+  window.dispatchEvent(new Event("hashchange"));
+}
+
+function handleTabKey(event: KeyboardEvent<HTMLButtonElement>, index: number) {
+  const last = SECTION_LINKS.length - 1;
+  const target = event.key === "Home" ? 0
+    : event.key === "End" ? last
+    : event.key === "ArrowRight" ? (index + 1) % SECTION_LINKS.length
+    : event.key === "ArrowLeft" ? (index + last) % SECTION_LINKS.length
+    : undefined;
+  if (target === undefined) return;
+  event.preventDefault();
+  const id = SECTION_LINKS[target][0];
+  selectSection(id);
+  document.getElementById(`treasury-tab-${id}`)?.focus({ preventScroll: true });
+}
+
 function InflowRow({ event, quote, isFee }: { event: TreasuryEventDto; quote?: Quote; isFee: boolean }) {
   const [sender, , amount] = event.data;
   const value = new BigNumber(amount).shiftedBy(-DECIMALS);
@@ -46,6 +79,13 @@ function InflowRow({ event, quote, isFee }: { event: TreasuryEventDto; quote?: Q
 export default function TreasuryPage() {
   const simulation = useTreasurySimulation();
   const demo = simulation?.frame;
+  const activeSection = useSyncExternalStore(subscribeToSection, sectionFromHash, () => defaultSection);
+  const panelProps = (id: TreasurySection) => simulation ? {
+    role: "tabpanel",
+    "aria-labelledby": `treasury-tab-${id}`,
+    hidden: activeSection !== id,
+    tabIndex: 0,
+  } : {};
   const live = useTreasury();
   const history = useTreasuryHistory();
   const [inflowFilter, setInflowFilter] = useState<"transfers" | "fees">("transfers");
@@ -112,11 +152,15 @@ export default function TreasuryPage() {
         <p className="text-xs text-muted">Operating target · 100,000 VARA. Approved spends can use these funds.</p>
       </footer>
     </section>
-    <nav aria-label="Treasury sections" className="panel sticky top-14 z-[calc(var(--z-sticky)-1)] grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap">
-      {SECTION_LINKS.map(([id, label]) =>
-        <a key={id} href={`#${id}`} className="btn btn-ghost justify-center !border-transparent !px-1 !py-2 !text-xs sm:!px-3 sm:!text-sm">{label}</a>)}
+    <nav aria-label="Treasury sections" role={simulation ? "tablist" : undefined} className="panel sticky top-14 z-[calc(var(--z-sticky)-1)] grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap">
+      {SECTION_LINKS.map(([id, label], index) => simulation
+        ? <button key={id} type="button" role="tab" id={`treasury-tab-${id}`} aria-controls={id}
+          aria-selected={activeSection === id} tabIndex={activeSection === id ? 0 : -1}
+          onClick={() => selectSection(id)} onKeyDown={(event) => handleTabKey(event, index)}
+          className={`btn justify-center !border-transparent !px-1 !py-2 !text-xs sm:!px-3 sm:!text-sm ${activeSection === id ? "bg-accent-soft text-accent-ink" : "btn-ghost"}`}>{label}</button>
+        : <a key={id} href={`#${id}`} className="btn btn-ghost justify-center !border-transparent !px-1 !py-2 !text-xs sm:!px-3 sm:!text-sm">{label}</a>)}
     </nav>
-    <section id="spends" className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
+    <section id="spends" {...panelProps("spends")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="display text-xl font-semibold">Approved spends</h2>
         <span className="text-xs text-muted">{activeSpendCount} open</span>
@@ -166,7 +210,7 @@ export default function TreasuryPage() {
         </li>;
       })}</ul>
     </section>
-    <section id="staking" className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
+    <section id="staking" {...panelProps("staking")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
       <h2 className="display mb-3 text-xl font-semibold">Treasury staking pool</h2>
       {pool ? <div className="space-y-3 text-sm">
         <p>Pool #{pool.id} · {pool.state} · {pool.members} member(s)</p>
@@ -196,8 +240,9 @@ export default function TreasuryPage() {
         </>}
       </div> : <p className="text-sm text-muted">{treasury.poolUnavailable ? "Pool data unavailable." : "The treasury does not currently belong to a pool."}</p>}
     </section>
-    <div className="grid items-start gap-4 lg:grid-cols-2">
-      <section id="operations" className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
+    <div className={simulation ? undefined : "grid items-start gap-4 lg:grid-cols-2"}
+      hidden={!!simulation && activeSection !== "operations" && activeSection !== "infrastructure"}>
+      <section id="operations" {...panelProps("operations")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
         <h2 className="display mb-3 text-xl font-semibold">Operations multisig</h2>
         {multisig ? <div className="space-y-2 text-sm">
           <p>{multisig.threshold} of {multisig.signers.length} · <ExplorerAccount address={multisig.address} /></p>
@@ -210,16 +255,19 @@ export default function TreasuryPage() {
           {event.kind === "Nominated" && <ul className="mt-1 pl-3">{event.data.map((address) => <li key={address}><ExplorerAccount address={address} /></li>)}</ul>}
         </li>)}</ul>}
       </section>
-      <section id="infrastructure" className="panel scroll-mt-36 p-5 sm:scroll-mt-28 sm:p-6">
+      <section id="infrastructure" {...panelProps("infrastructure")} className="panel scroll-mt-36 p-5 sm:scroll-mt-28 sm:p-6">
         <h2 className="display mb-3 text-xl font-semibold">Validators and infrastructure</h2>
         <p className="text-sm">{treasury.infrastructure ? <>
-          ${treasury.infrastructure.usd.toLocaleString()} planned
+          ${treasury.infrastructure.usd.toLocaleString("en-US")}
+          {simulation ? <> is required by <time dateTime={treasury.infrastructure.due}>
+            {new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(treasury.infrastructure.due))}
+          </time>.</> : " planned"}
           {quote && <> (≈ {new BigNumber(treasury.infrastructure.usd).div(quote.usd).toFormat(0)} VARA)</>}
-          {" · "}{treasury.infrastructure.due}
+          {!simulation && <> · {treasury.infrastructure.due}</>}
         </> : "Funding estimate and deadline have not been configured."}</p>
       </section>
     </div>
-    <section id="limits" className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
+    <section id="limits" {...panelProps("limits")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
       <h2 className="display mb-2 text-xl font-semibold">Track limits</h2>
       <p className="mb-4 text-sm text-muted">Spending caps apply to one proposal. Required support is measured at the end of the decision period.{simulation && " Demo values shown."}</p>
       <ul className="divide-y divide-line">
@@ -239,7 +287,7 @@ export default function TreasuryPage() {
         </li>)}
       </ul>
     </section>
-    <section id="activity" className="panel scroll-mt-36 p-5 sm:scroll-mt-28 sm:p-6">
+    <section id="activity" {...panelProps("activity")} className="panel scroll-mt-36 p-5 sm:scroll-mt-28 sm:p-6">
       <header className="mb-3 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="display text-xl font-semibold">Treasury activity</h2>
