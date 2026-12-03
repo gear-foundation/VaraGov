@@ -91,14 +91,21 @@ export function CurveChart({
             ticks={Array.from({ length: 5 }, (_, i) => timeWindow.start + span * i / 4)}
           />
           <YAxis
+            yAxisId="approval"
             domain={[0, 100]}
             tickFormatter={(v) => `${v}%`}
             stroke="var(--muted)"
             tickLine={false}
           />
+          <YAxis
+            yAxisId="support" orientation="right" width={42}
+            domain={[0, Math.max(0.01, (support ?? 0) * 100, ...data.map((point) => point.support))]}
+            tickFormatter={(value) => `${Number(value.toPrecision(2))}%`}
+            stroke="var(--accent)" tickLine={false}
+          />
           <Tooltip
             cursor={false}
-            formatter={(value) => `${Number(value).toFixed(1)}%`}
+            formatter={(value) => formatRate(Number(value) / 100)}
             labelFormatter={(label) => `${elapsedTime(Number(label))} since decision started`}
             contentStyle={{
               background: "var(--surface)",
@@ -108,6 +115,7 @@ export function CurveChart({
             }}
           />
           <Line
+            yAxisId="approval"
             dataKey="approval"
             name="Approval threshold"
             stroke="var(--aye)"
@@ -115,6 +123,7 @@ export function CurveChart({
             strokeWidth={1.5}
           />
           <Line
+            yAxisId="support"
             dataKey="support"
             name="Support threshold"
             stroke="var(--accent)"
@@ -123,6 +132,7 @@ export function CurveChart({
           />
           {now !== null && (
             <ReferenceLine
+              yAxisId="approval"
               x={now}
               stroke="var(--ink)"
               strokeDasharray="4 4"
@@ -135,6 +145,7 @@ export function CurveChart({
           )}
           {forecastEnd !== null && (
             <ReferenceLine
+              yAxisId="approval"
               x={forecastEnd}
               stroke={forecastColor}
               strokeWidth={1.5}
@@ -150,7 +161,7 @@ export function CurveChart({
           )}
           {approval !== null && (
             <ReferenceLine
-              y={approval * 100}
+              yAxisId="approval" y={approval * 100}
               stroke="var(--aye)"
               strokeWidth={1.5}
               strokeDasharray="2 4"
@@ -159,7 +170,7 @@ export function CurveChart({
           )}
           {support !== null && (
             <ReferenceLine
-              y={support * 100}
+              yAxisId="support" y={support * 100}
               stroke="var(--accent)"
               strokeWidth={1.5}
               strokeDasharray="2 4"
@@ -170,7 +181,7 @@ export function CurveChart({
         </LineChart>
       </ResponsiveContainer>
       <p className="mt-1 text-center text-[11px] text-muted">
-        {timeWindow.focused ? "Focused interval · time since decision started" : "Time since decision started"}
+        {timeWindow.focused ? "Focused interval" : "Time since voting started"} · Approval left, support right
       </p>
       <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-muted">
         {approval !== null && (

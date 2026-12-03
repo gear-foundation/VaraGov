@@ -75,6 +75,7 @@ export function TreasurySimulation({ children }: { children: ReactNode }) {
           <Link className="text-accent-ink underline underline-offset-4" href={`/referenda/${DEMO_REF}`}>Demo referendum</Link>
         </nav>
       </div>
+      <p className="text-xs text-muted">Demo data and times. The standard run uses shortened periods. The $1,000 preview uses the example track timings from the stand review.</p>
       {run && <>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
           <label htmlFor={previewId}>Preview screen</label>

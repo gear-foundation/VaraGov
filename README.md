@@ -54,6 +54,8 @@ migrations before starting the web and worker services.
 
 The `preview/treasury-simulator` branch runs a read-only VaraGov preview with
 a mock grant with alternate referendum and payout outcomes, plus dashboard examples.
+The **$1,000 grant · Medium Spender** option previews a 2,500,000 VARA request
+against the illustrative track limits and timings in the stand review.
 
 - On Railway, create one web service from this branch using its Dockerfile.
   Set `TREASURY_SIMULATION=1`, `TREASURY_SIMULATION_PASSWORD` (browser password
@@ -74,7 +76,9 @@ a mock grant with alternate referendum and payout outcomes, plus dashboard examp
 - **Start run**, **Next step** and **Restart run** update the shared run.
   When a case has several valid successors, **Next transition** chooses the
   branch. Restart starts a new run and preserves cursor progression. Wallet
-  and live API routes are disabled on the preview deployment.
+  and live API routes are disabled on the preview deployment. The standard
+  funding path starts the pool withdrawal during confirmation and restores
+  the 100,000 VARA operating reserve after payout.
 
 ### Bot integration
 

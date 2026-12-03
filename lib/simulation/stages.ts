@@ -3,6 +3,7 @@ import type { Phase } from "../chain/referenda";
 const deposit = 100;
 export const VOTING_OFFSET = 350;
 export const CONFIRMATION_OFFSET = 600;
+export const UNBOND_OFFSET = CONFIRMATION_OFFSET + 1;
 export const APPROVAL_OFFSET = 1_800;
 export const ENACTMENT_OFFSET = 3_000;
 export const PAYOUT_PERIOD = 57_600;
@@ -78,6 +79,14 @@ export const STEPS = [
     descriptionRu: "Индекс истории работает: комиссии есть, а обычных входящих переводов на казну пока нет." },
   { id: "poolUnavailable", label: "Staking pool data unavailable", offset: 5_010, phase: "approved", group: "Dashboard",
     descriptionRu: "Снимок казны получен, но данные стейкинг-пула временно недоступны." },
+  { id: "unbondStarted", label: "Confirming · pool withdrawal started", offset: UNBOND_OFFSET, phase: "confirming",
+    descriptionRu: "Мультисиг начал разблокировку средств во время подтверждения." },
+  { id: "grant1000", label: "$1,000 grant · Medium Spender", offset: VOTING_OFFSET, phase: "deciding", group: "Dashboard",
+    descriptionRu: "Демонстрация заявки на 2,500,000 VARA с параметрами Medium Spender из ревью." },
+  { id: "mismatchedApplication", label: "Application amount mismatch", offset: VOTING_OFFSET, phase: "deciding", group: "Dashboard",
+    descriptionRu: "Сумма в тексте заявки отличается от суммы в вызове. Интерфейс предупреждает об этом." },
+  { id: "textVerified", label: "Text proposal · verified hash", offset: VOTING_OFFSET, phase: "deciding", group: "Dashboard",
+    descriptionRu: "Текстовый референдум: хеш опубликованного текста совпадает с хешем в вызове." },
 ] as const satisfies readonly Stage[];
 
 export type StageId = typeof STEPS[number]["id"];
@@ -91,9 +100,10 @@ const branches: Partial<Record<StageId, StageId[]>> = {
   preparing: ["voting", "queueing"],
   queueing: ["voting"],
   voting: ["confirming", "rejected", "cancelled", "killed"],
-  confirming: ["approved", "confirmationLost"],
+  confirming: ["unbondStarted", "confirmationLost"],
+  unbondStarted: ["approved"],
   confirmationLost: ["rejected", "cancelled", "killed"],
-  approved: ["unlocking", "executionFailed", "underfunded"],
+  approved: ["unlocking", "executionFailed"],
   unlocking: ["ready", "withdrawable", "expired"],
   withdrawable: ["ready", "expired"],
   ready: ["failed", "paid", "voided", "unknown"],

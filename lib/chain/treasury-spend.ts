@@ -20,3 +20,23 @@ export function readSpend(index: number, value: unknown): TreasurySpend {
 export function canClaim(spend: TreasurySpend, block: number) {
   return (spend.status === "pending" || spend.status === "failed") && block >= spend.validFrom && block < spend.expireAt;
 }
+
+export function payoutState({
+  spend, block, validFrom, expires, free, unlocking, paid, voided,
+}: {
+  spend?: TreasurySpend; block?: number; validFrom: number; expires: number; free?: string;
+  unlocking?: readonly { amount: string | null; ready: boolean }[]; paid?: boolean; voided?: boolean;
+}) {
+  if (voided) return "Voided";
+  if (paid || spend?.status === "attempted") return "Paid";
+  if (block !== undefined && block >= expires) return "Expired · not paid";
+  if (block !== undefined && block < validFrom) return "Awaiting payout window";
+  if (!spend || free === undefined) return "Current status unavailable";
+  if (spend.status === "unknown") return "Payment state unavailable";
+  if (BigInt(free) >= BigInt(spend.amount)) {
+    return spend.status === "failed" ? "Payout failed · retry available" : "Ready for payout";
+  }
+  const pending = (unlocking ?? []).filter((item) => item.amount !== null && BigInt(item.amount) > BigInt(0));
+  if (pending.some((item) => item.ready)) return "Funds unlocked · ready to return to treasury";
+  return pending.length ? "Waiting for funds from the pool" : "Insufficient liquid funds";
+}

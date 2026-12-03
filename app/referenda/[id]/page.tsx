@@ -43,6 +43,8 @@ import { PHASE_LABEL, StatusPill, TrackBadge } from "@/components/referenda";
 import { CurveChart } from "@/components/CurveChart";
 import { ReferendumTreasury } from "@/components/ReferendumTreasury";
 import { useTokenProposal } from "@/lib/chain/proposal-hooks";
+import { dateLabel, estimatedDate } from "@/lib/chain/chain-clock";
+import { useTreasury, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
 import { requiredSupport } from "@/lib/chain/treasury";
 import { ExplorerAccount } from "@/components/TreasuryValues";
 import type { DecodedCallNode } from "@/lib/chain/call-decoder";
@@ -229,6 +231,16 @@ function ReferendumView({
   const support =
     ref.tally && issuance ? supportFraction(ref.tally.support, issuance) : null;
   const outlook = referendumOutlook(ref);
+  const { data: treasury } = useTreasury();
+  const treasuryHistory = useTreasuryHistory(ref.index);
+  const events = treasuryHistory.data?.events ?? [];
+  const failure = events.some((event) => event.kind === "ExecutionFailed" || event.kind === "NestedFailure");
+  const approvedSpends = events.filter((event) => event.kind === "AssetSpendApproved");
+  const paid = approvedSpends.length > 0 && approvedSpends.every((spend) =>
+    events.some((event) => event.kind === "Paid" && event.spendIndex === spend.spendIndex));
+  const headlineStatus = failure ? "Approved · execution failed" : paid ? "Paid" : null;
+  const depositDeadline = ref.submittedAt !== null && ref.undecidingTimeout
+    ? estimatedDate(treasury?.clock, ref.submittedAt + ref.undecidingTimeout) : null;
   const approvalThreshold = outlook.approvalThreshold;
   const supportThreshold = outlook.supportThreshold;
 
@@ -241,14 +253,14 @@ function ReferendumView({
         {!isOngoing && (
           <span
             className={`stamp absolute top-1 right-0 hidden text-sm sm:inline-block ${
-              ref.phase === "approved"
+              failure ? "text-nay" : ref.phase === "approved"
                 ? "text-aye"
                 : ref.phase === "rejected" || ref.phase === "killed"
                   ? "text-nay"
                   : "text-muted"
             }`}
           >
-            {PHASE_LABEL[ref.phase]}
+            {headlineStatus ?? PHASE_LABEL[ref.phase]}
           </span>
         )}
         <div className="mb-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -267,7 +279,7 @@ function ReferendumView({
         </h1>
         {!isOngoing && (
           <div className="mt-2 sm:hidden">
-            <StatusPill phase={ref.phase} />
+            {headlineStatus ? <span className={failure ? "text-nay" : "text-aye"}>{headlineStatus}</span> : <StatusPill phase={ref.phase} />}
           </div>
         )}
         {proposer && (
@@ -288,12 +300,12 @@ function ReferendumView({
                 {!isOngoing && <HistoryPanel index={ref.index} track={track} outcome={ref.phase} simulationHistory={simulation ? history : undefined} />}
                 {ref.tally && <TallyPanel tally={ref.tally} approval={approval} support={support}
                   approvalThreshold={approvalThreshold} supportThreshold={supportThreshold}
-                  live outlook={outlook} issuance={issuance} onVote={simulation ? undefined : () => setVoteOpen(true)} />}
-                {track && issuance && ref.tally && outlook.supportThreshold !== null && <p className="text-sm text-muted">
-                  Support · {formatVara(ref.tally.support)} of {formatVara(requiredSupport(track, issuance, outlook.progress))} VARA required at this block.
-                </p>}
+                  live outlook={outlook} clock={treasury?.clock} issuance={issuance}
+                  requiredSupportAmount={track && issuance && outlook.supportThreshold !== null ? requiredSupport(track, issuance, outlook.progress) : undefined}
+                  onVote={simulation ? undefined : () => setVoteOpen(true)} />}
                 {isOngoing && !ref.decisionDepositWho && <div className="rounded-lg bg-warn/10 p-3 text-sm text-warn">
-                  Decision deposit required · {track ? `${formatVara(track.decisionDeposit)} VARA` : "amount unavailable"}.
+                  Voting cannot start until someone places the decision deposit{track && ` of ${formatVara(track.decisionDeposit, { compact: false })} VARA`}.
+                  {depositDeadline && <> Deposit deadline · {dateLabel(depositDeadline)}.</>}
                   {!simulation && <DecisionDepositButton refIndex={ref.index} />}
                 </div>}
               </div>

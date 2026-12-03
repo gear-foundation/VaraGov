@@ -21,6 +21,8 @@ export function poolBondedAccount(palletId: string, encodedPoolId: string) {
   return ("0x6d6f646c" + palletId.slice(2) + "00" + encodedPoolId.slice(2)).padEnd(66, "0");
 }
 
+export const TREASURY_OPERATING_TARGET = "100000000000000000";
+
 export const SPEND_TRACK_NAMES = ["small_tipper", "big_tipper", "small_spender", "medium_spender", "big_spender", "treasurer"];
 
 // SpendOrigin caps are runtime code in Vara. Supply the reviewed table for the

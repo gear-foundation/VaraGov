@@ -2,30 +2,36 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { INITIAL_RUN, simulationEvent, simulationFrame } from "../lib/simulation/fixtures";
 import { nextSimulationSteps, STEPS, stepIndex } from "../lib/simulation/stages";
-import { requiredSupport, SPEND_TRACK_NAMES } from "../lib/chain/treasury";
+import { proposalSummary, requiredSupport, SPEND_TRACK_NAMES, TREASURY_OPERATING_TARGET } from "../lib/chain/treasury";
 import { referendumOutlook } from "../lib/chain/referendum-outlook";
-import { canClaim } from "../lib/chain/treasury-spend";
+import { canClaim, payoutState } from "../lib/chain/treasury-spend";
 import { enactmentBlock } from "../lib/chain/referendum-timing";
 
 test("simulation publishes ordered transitions with the same spend as the rendered treasury", () => {
-  const events = STEPS.slice(0, 8).map((_, step) => simulationEvent({ ...INITIAL_RUN, revision: step + 1, run: 1, step }));
+  const path = ["submitted", "voting", "confirming", "unbondStarted", "approved", "unlocking", "ready", "failed", "paidRetry"] as const;
+  const events = path.map((id, index) => simulationEvent({ ...INITIAL_RUN, revision: index + 1, run: 1, step: stepIndex(id) }));
   assert.deepEqual(events.map((frame) => frame.events.map((event) => event.kind)), [
-    ["Submitted"], ["DecisionStarted"], ["ConfirmStarted"], ["Confirmed"],
-    ["Executed", "AssetSpendApproved", "Unbonded"], ["Withdrawn"], ["PaymentFailed"], ["Paid"],
+    ["Submitted"], ["DecisionStarted"], ["ConfirmStarted"], ["Unbonded"], ["Confirmed"],
+    ["Executed", "AssetSpendApproved"], ["Withdrawn"], ["PaymentFailed"], ["Paid"],
   ]);
   assert.ok(events.every((frame, i) => i === 0 || frame.clock.block > events[i - 1].clock.block));
 
-  const enacted = events[4].treasury.spends[0];
-  const approval = events[4].events.find((event) => event.kind === "AssetSpendApproved");
+  const enacted = events[5].treasury.spends[0];
+  const approval = events[5].events.find((event) => event.kind === "AssetSpendApproved");
   assert.ok(approval);
   assert.equal(approval.spendIndex, enacted.index);
   assert.equal(approval.data[2], enacted.amount);
   assert.equal(approval.data[3], enacted.beneficiary);
   const approved = simulationFrame({ ...INITIAL_RUN, step: 3 });
   assert.equal(enactmentBlock(approved.referendum, approved.track, approved.referendum.decidedAt), enacted.validFrom);
-  assert.equal(events[6].treasury.spends[0].status, "failed");
-  assert.equal(events[7].treasury.spends[0].status, "attempted");
-  assert.equal(events[7].treasury.obligations, "0");
+  assert.equal(events[7].treasury.spends[0].status, "failed");
+  assert.equal(events[8].treasury.spends[0].status, "attempted");
+  assert.equal(events[8].treasury.obligations, "0");
+  assert.equal(events[8].treasury.free, TREASURY_OPERATING_TARGET);
+  const expectedWithdrawal = BigInt(enacted.amount) + BigInt(TREASURY_OPERATING_TARGET) - BigInt(events[2].treasury.free);
+  assert.equal(events[3].events[0].data[2], expectedWithdrawal.toString());
+  assert.ok(events[3].clock.block < events[4].clock.block);
+  assert.equal(events[3].treasury.pool?.unlocking[0].amount, expectedWithdrawal.toString());
 });
 
 test("the demo provides values for every treasury track and keeps Root uncapped", () => {
@@ -87,6 +93,34 @@ test("the demo uses the first staking tranche and infrastructure estimate", () =
     BigInt(unlocking.treasury.pool.balance) + BigInt(unlocking.treasury.pool.unlocking[0].amount ?? 0),
     BigInt(start.treasury.pool.balance),
   );
+});
+
+test("the reviewed grant uses Medium Spender and a rejected grant cannot meet both thresholds", () => {
+  const large = simulationFrame({ ...INITIAL_RUN, step: stepIndex("grant1000") });
+  assert.equal(large.track.name, "medium_spender");
+  const requested = proposalSummary(large.call?.root).spends[0];
+  assert.equal(requested.amount, "2500000000000000000");
+  assert.equal(large.treasury.support.medium_spender, "10170000000000000000");
+  assert.equal(Number(BigInt(requested.amount) / BigInt(10 ** 12)) * (large.quoteUsd ?? 0), 1000);
+
+  const rejected = simulationFrame({ ...INITIAL_RUN, step: stepIndex("rejected") });
+  assert.ok(BigInt(rejected.tally.ayes) < BigInt(rejected.tally.nays));
+});
+
+test("payout status distinguishes unlocked funds, a delayed window and an expired spend", () => {
+  for (const [id, label] of [
+    ["unlocking", "Waiting for funds from the pool"],
+    ["withdrawable", "Funds unlocked · ready to return to treasury"],
+    ["underfunded", "Insufficient liquid funds"],
+    ["delayed", "Awaiting payout window"],
+    ["expired", "Expired · not paid"],
+    ["failed", "Payout failed · retry available"],
+  ] as const) {
+    const { treasury } = simulationFrame({ ...INITIAL_RUN, step: stepIndex(id) });
+    const spend = treasury.spends[0];
+    assert.equal(payoutState({ spend, block: treasury.clock.block, validFrom: spend.validFrom, expires: spend.expireAt,
+      free: treasury.free, unlocking: treasury.pool?.unlocking }), label);
+  }
 });
 
 test("the simulation state and event feed share an ordered log without a database", async () => {

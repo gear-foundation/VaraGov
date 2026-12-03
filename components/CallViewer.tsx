@@ -331,9 +331,9 @@ function FlowStep({
               {route}
             </code>
           </div>
-          <span className="tnum shrink-0 text-[10px] text-muted" title="Runtime call index">
+          {node.callIndex !== "0x" && <span className="tnum shrink-0 text-[10px] text-muted" title="Runtime call index">
             {node.callIndex}
-          </span>
+          </span>}
         </div>
         {node.docs && <p className="mt-2 text-xs leading-relaxed text-muted">{node.docs}</p>}
         <StepParameters node={node} />

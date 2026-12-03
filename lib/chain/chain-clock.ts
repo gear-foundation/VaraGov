@@ -24,7 +24,7 @@ export function estimatedDate(clock: ChainClock | undefined, block: number | nul
 
 export function dateLabel(date: Date | null) {
   return date && Number.isFinite(date.getTime()) ? date.toLocaleString("en-GB", {
-    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit",
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZone: "UTC", timeZoneName: "short",
   }) : "Date unavailable";
 }
 
