@@ -1,5 +1,5 @@
 import type { ApiPromise } from "@polkadot/api";
-export type ChainClock = { block: number; timestamp: number; msPerBlock: number | null };
+export type ChainClock = { block: number; timestamp: number; msPerBlock: number | null; hash?: string };
 
 export async function readChainClock(api: ApiPromise, hash: string, block: number, archive = async () => api): Promise<ChainClock> {
   const at = await api.at(hash);
@@ -14,7 +14,7 @@ export async function readChainClock(api: ApiPromise, hash: string, block: numbe
       if (elapsed > 0) msPerBlock = elapsed / sample;
     } catch { /* Keep the observed block timestamp when historical RPC is unavailable. */ }
   }
-  return { block, timestamp, msPerBlock };
+  return { block, timestamp, msPerBlock, hash };
 }
 
 export function estimatedDate(clock: ChainClock | undefined, block: number | null | undefined) {
