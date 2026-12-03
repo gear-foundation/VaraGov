@@ -11,6 +11,7 @@ import { dateLabel, estimatedDate, estimatedEraDate } from "@/lib/chain/chain-cl
 import { sameAccount } from "@/lib/chain/address";
 import { useTreasury, useTreasuryFees, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
 import { SPEND_TRACK_NAMES } from "@/lib/chain/treasury";
+import { payoutLiquidity } from "@/lib/chain/treasury-budget";
 import { displayTrackName } from "@/lib/chain/tracks";
 import type { TreasuryEventDto } from "@/lib/server/treasury-events";
 import { DECIMALS } from "@/lib/chain/format";
@@ -55,9 +56,12 @@ export default function TreasuryPage() {
   if (!treasury) return <div className="skeleton h-64" aria-busy="true" />;
 
   const { clock, pool, spends, multisig } = treasury;
+  const { policy, headroom, commitments, liquid, protectedReserve } = treasury.budget;
+  const shortfall = headroom !== null && BigInt(headroom) < BigInt(0);
+  const estimated = policy === "unsupported";
   const events = history.data?.events ?? [];
-  const approval = (index: number) => events.find((event) => event.kind === "AssetSpendApproved" && event.spendIndex === index);
-  const lifecycle = (index: number) => events.find((event) => ["Paid", "PaymentFailed", "AssetSpendVoided"].includes(event.kind) && event.spendIndex === index);
+  const approval = (index: number) => events.find((event) => event.block <= clock.block && event.kind === "AssetSpendApproved" && event.spendIndex === index);
+  const lifecycle = (index: number) => events.find((event) => event.block <= clock.block && ["Paid", "PaymentFailed", "AssetSpendVoided"].includes(event.kind) && event.spendIndex === index);
   const rewards = history.data?.rewards;
   const operations = events.filter((event) => ["Bonded", "Unbonded", "Withdrawn", "RolesUpdated", "StateChanged", "Nominated"].includes(event.kind));
   const inflows = (showFees ? fees.data?.fees : history.data?.deposits) ?? [];
@@ -87,26 +91,41 @@ export default function TreasuryPage() {
     <section aria-label="Treasury balances" className="panel overflow-hidden">
       <div className="grid lg:grid-cols-[1.15fr_1fr]">
         <div className="min-w-0 border-b border-line bg-accent-soft/40 p-5 sm:p-6 lg:border-r lg:border-b-0">
-          <p className="label-serif">Available after commitments</p>
-          <LedgerAmount amount={treasury.remaining} quote={quote} className="my-3 text-3xl leading-tight sm:text-4xl" />
-          <p className="max-w-sm text-sm text-muted">Liquid funds less approved spending commitments.</p>
+          <p className="label-serif">{headroom === null ? "Budget not available"
+            : shortfall ? estimated ? "Estimated shortfall" : "Treasury shortfall"
+            : policy === "active" ? "Available after commitments and reserve"
+            : estimated ? "Estimated balance after commitments" : "Balance after commitments"}</p>
+          {headroom !== null && <LedgerAmount amount={shortfall ? headroom.slice(1) : headroom} quote={quote} exact className="my-3 text-3xl leading-tight sm:text-4xl" />}
+          <p className="max-w-sm text-sm text-muted">
+            {policy === "active" ? "Settlement policy active. Approved commitments include expired spends until cleared on chain."
+              : estimated ? "Settlement policy unsupported at this block. Commitments are a legacy estimate from open spend records, not an on-chain budget."
+              : "Settlement policy inactive. No reserve is enforced."}
+            {commitments === null && " The on-chain commitment counter is not initialized."}
+          </p>
         </div>
         <dl className="divide-y divide-line px-5 sm:px-6">
-          {[
-            ["Liquid balance", treasury.free],
-            ["Approved commitments", treasury.obligations],
-            ["Staked in pool", pool?.balance],
-          ].map(([label, amount]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3">
+          {([
+            ["Liquid balance", liquid, null],
+            [estimated ? "Estimated commitments" : "On-chain commitments", commitments, "Not initialized"],
+            ["Protected settlement reserve", protectedReserve, estimated ? "Unsupported" : "Inactive"],
+            ["Staked in pool", pool?.balance, treasury.poolUnavailable ? "Unavailable" : "No pool"],
+          ] as const).map(([label, amount, missing]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3">
             <dt className="text-sm text-muted">{label}</dt>
-            <dd className="text-right text-lg">{amount === undefined
-              ? <span className="text-sm text-muted">{treasury.poolUnavailable ? "Unavailable" : "No pool"}</span>
-              : <LedgerAmount amount={amount} quote={quote} />}</dd>
+            <dd className="min-w-0 text-right text-lg">{amount == null
+              ? <span className="text-sm text-muted">{missing}</span>
+              : <LedgerAmount amount={amount} quote={quote} exact={label !== "Staked in pool"} />}</dd>
           </div>)}
         </dl>
       </div>
       <footer className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-line px-5 py-3 sm:px-6">
         <QuoteSource quote={quote} />
-        <p className="text-xs text-muted">Operating target · 100,000 VARA. Approved spends can use these funds.</p>
+        {clock.hash && <p className="basis-full text-xs text-muted">
+          <a className="text-accent-ink underline underline-offset-2" href={`https://vara.subscan.io/block/${clock.hash}`} target="_blank" rel="noreferrer">Verify finalized snapshot in Subscan</a>
+          {" · "}<time dateTime={new Date(clock.timestamp).toISOString()}>{new Date(clock.timestamp).toLocaleString("en-GB", {
+            dateStyle: "medium", timeStyle: "long", timeZone: "UTC",
+          })}</time>
+          {" · Runtime spec "}{treasury.specVersion}
+        </p>}
       </footer>
     </section>
     <nav aria-label="Treasury sections" className="panel sticky top-14 z-[calc(var(--z-sticky)-1)] grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap">
@@ -131,12 +150,14 @@ export default function TreasuryPage() {
       <ul className="divide-y divide-line">{spends.map((spend) => {
         const approved = approval(spend.index);
         const payment = lifecycle(spend.index);
+        const funding = payoutLiquidity(treasury.budget, spend.amount);
         const status = payment?.kind === "Paid" || spend.status === "attempted" ? "Paid"
           : spend.status === "unknown" ? "Payment state unavailable"
           : clock.block >= spend.expireAt ? "Expired" : clock.block < spend.validFrom ? "Not yet payable"
-          : BigInt(treasury.free) >= BigInt(spend.amount) ? "Ready for payout"
-          : pool?.unlocking.some((item) => item.amount && BigInt(item.amount) > BigInt(0)) ? "Waiting for funds from the pool" : "Insufficient liquid funds";
-        const tone = status === "Paid" || status === "Ready for payout" ? "text-aye" : status === "Expired" ? "text-nay" : "text-warn";
+          : funding === "covered" ? "Payout liquidity covered"
+          : funding === "unavailable" ? "Settlement coverage unavailable"
+          : policy === "active" ? "Settlement shortfall" : "Insufficient liquid funds";
+        const tone = status === "Paid" || status === "Payout liquidity covered" ? "text-aye" : status === "Expired" ? "text-nay" : "text-warn";
         return <li key={spend.index} className="grid gap-3 py-4 text-sm sm:grid-cols-[1fr_auto]">
           <div className="space-y-1">
             <LedgerAmount amount={spend.amount} quote={quote} className="text-xl" />

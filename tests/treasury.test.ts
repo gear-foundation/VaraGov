@@ -1,8 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BN } from "@polkadot/util";
+import { TypeRegistry } from "@polkadot/types/create";
 import { proposalSummary, requiredSupport, selectSpendTrack, spendLimits, TREASURY_ADDRESS } from "../lib/chain/treasury";
 import { canClaim } from "../lib/chain/treasury-spend";
+import { payoutLiquidity, treasuryBudget } from "../lib/chain/treasury-budget";
 import { decodeCallTree } from "../lib/chain/call-decoder";
 import type { TrackInfo } from "../lib/chain/tracks";
 
@@ -18,6 +20,20 @@ test("grant selection refuses limits from another runtime and uses exact cap bou
   assert.equal(selectSpendTrack(tracks, limits, edge)?.name, "medium_spender");
   assert.equal(selectSpendTrack(tracks, limits, edge.addn(1))?.name, "big_spender");
   assert.equal(selectSpendTrack(tracks, limits, new BN(limits.treasurer).addn(1)), undefined);
+});
+
+test("the finalized release version selects its own grant caps", () => {
+  const tracks = [{ name: "small_spender" }, { name: "medium_spender" }] as TrackInfo[];
+  const amount = new BN("500000000000000000"); // 500,000 VARA
+  const limits = spendLimits(20200)!;
+  assert.deepEqual(limits, {
+    small_tipper: "1000000000000000", big_tipper: "5000000000000000", small_spender: "500000000000000000",
+    medium_spender: "10000000000000000000", big_spender: "50000000000000000000", treasurer: "100000000000000000000",
+  });
+  assert.equal(selectSpendTrack(tracks, spendLimits(20101)!, amount)?.name, "medium_spender");
+  assert.equal(selectSpendTrack(tracks, limits, amount)?.name, "small_spender");
+  assert.equal(selectSpendTrack(tracks, limits, amount.addn(1))?.name, "medium_spender");
+  assert.equal(spendLimits(20201), null);
 });
 
 test("nested SCALE call JSON preserves a large treasury amount and a delayed payout", () => {
@@ -47,4 +63,46 @@ test("required support rounds up to the first integer balance meeting the chain 
   const track = { minSupport: { kind: "linearDecreasing", length: 1_000_000_000, floor: 100_000_000, ceil: 300_000_000 } } as TrackInfo;
   assert.equal(requiredSupport(track, new BN(11)), "2");
   assert.equal(requiredSupport(track, new BN(11), 0), "4");
+});
+
+const registry = new TypeRegistry();
+const balance = (amount: string | null) => registry.createType("Option<u128>", amount);
+const pot = { free: BigInt("9007199254741093"), frozen: BigInt(40), reserved: BigInt(25), existentialDeposit: BigInt(100) };
+const spend = { index: 1, amount: "20", beneficiary: TREASURY_ADDRESS, validFrom: 12, expireAt: 20, status: "pending" as const };
+const rows = [spend, { ...spend, index: 2, expireAt: 10 }, { ...spend, index: 3, status: "attempted" as const }];
+
+test("legacy treasury estimates commitments from open spends, excluding expired and paid rows", () => {
+  const legacy = treasuryBudget(pot, undefined, undefined, rows, 10);
+  assert.deepEqual(legacy, { policy: "unsupported", liquid: "9007199254740993", commitments: "20", protectedReserve: null, headroom: "9007199254740973" });
+  assert.equal(payoutLiquidity(legacy, legacy.liquid), "covered");
+  assert.equal(payoutLiquidity(legacy, "9007199254740994"), "shortfall");
+});
+
+test("inactive settlement distinguishes an uninitialized counter from an initialized zero", () => {
+  const uninitialized = treasuryBudget(pot, balance(null), balance(null), rows, 10);
+  assert.deepEqual(uninitialized, { policy: "inactive", liquid: "9007199254740993", commitments: null, protectedReserve: null, headroom: null });
+  const initialized = treasuryBudget(pot, balance(null), balance("0"), rows, 10);
+  assert.deepEqual(initialized, { ...uninitialized, commitments: "0", headroom: "9007199254740993" });
+  const reconciled = treasuryBudget(pot, balance(null), balance("60"), rows, 10);
+  assert.equal(reconciled.commitments, "60");
+  assert.equal(reconciled.headroom, "9007199254740933");
+});
+
+test("active settlement uses the canonical counter, including commitments absent from the open rows", () => {
+  const active = treasuryBudget(pot, balance("0"), balance("9007199254740993"), rows, 10);
+  assert.deepEqual(active, { policy: "active", liquid: "9007199254740993", commitments: "9007199254740993", protectedReserve: "0", headroom: "0" });
+  assert.equal(payoutLiquidity(active, spend.amount), "covered");
+  const short = treasuryBudget(pot, balance("1"), balance("9007199254740993"), rows, 10);
+  assert.equal(short.headroom, "-1");
+  assert.equal(payoutLiquidity(short, spend.amount), "shortfall");
+  const unknown = treasuryBudget(pot, balance("0"), balance(null), rows, 10);
+  assert.equal(unknown.headroom, null);
+  assert.equal(payoutLiquidity(unknown, spend.amount), "unavailable");
+});
+
+test("settlement liquidity uses the larger of the frozen free amount and existential deposit", () => {
+  const locked = treasuryBudget({ ...pot, free: BigInt(200), frozen: BigInt(160) }, balance("30"), balance("10"), [], 10);
+  assert.equal(locked.liquid, "65");
+  assert.equal(locked.headroom, "25");
+  assert.equal(treasuryBudget({ ...pot, free: BigInt(90) }, balance("0"), balance("0"), [], 10).liquid, "0");
 });
