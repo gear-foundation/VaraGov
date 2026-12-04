@@ -6,7 +6,7 @@ import { formatVara, DECIMALS } from "@/lib/chain/format";
 import { useTreasurySimulation } from "./TreasurySimulation";
 import { IdentityName } from "./IdentityName";
 
-export type Quote = { usd: number; updatedAt: number; simulation?: boolean };
+export type Quote = { usd: number; updatedAt: number; simulation?: boolean; source?: "dev-preview" };
 export function useVaraPrice() {
   const simulation = useTreasurySimulation();
   const live = useQuery({
@@ -23,12 +23,13 @@ export function useVaraPrice() {
   return simulation ? simulation.quote : live.data;
 }
 export function freshQuote(quote: Quote | undefined) {
-  return quote && (quote.simulation || Date.now() - quote.updatedAt <= 600_000) ? quote : undefined;
+  return quote && (quote.simulation || quote.source === "dev-preview" || Date.now() - quote.updatedAt <= 600_000) ? quote : undefined;
 }
 export function amountUsd(amount: string, quote: Quote) {
   return new BigNumber(amount).shiftedBy(-DECIMALS).times(quote.usd);
 }
 function quoteLabel(quote: Quote) {
+  if (quote.source === "dev-preview") return `Test rate · 1 VARA = $${quote.usd}`;
   return quote.simulation
     ? `Demo rate · 1 VARA = $${quote.usd}`
     : `CoinGecko · 1 VARA = $${quote.usd} · ${new Date(quote.updatedAt).toLocaleString()}`;

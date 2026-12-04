@@ -39,7 +39,7 @@ import { referendumOutlook } from "@/lib/chain/referendum-outlook";
 import { ONGOING_PHASES, type Referendum } from "@/lib/chain/referenda";
 import type { TrackInfo } from "@/lib/chain/tracks";
 import { useTreasurySimulation } from "@/components/TreasurySimulation";
-import { PHASE_LABEL, StatusPill, TrackBadge } from "@/components/referenda";
+import { PHASE_LABEL, ReferendumStatusHelp, StatusPill, TrackBadge, referendumStage } from "@/components/referenda";
 import { CurveChart } from "@/components/CurveChart";
 import { ReferendumTreasury } from "@/components/ReferendumTreasury";
 import { useTokenProposal } from "@/lib/chain/proposal-hooks";
@@ -268,7 +268,8 @@ function ReferendumView({
             No. {ref.index}
           </span>
           <TrackBadge track={track} />
-          {isOngoing && <StatusPill phase={ref.phase} />}
+          {isOngoing && <StatusPill phase={ref.phase} label={referendumStage(ref)} />}
+          <ReferendumStatusHelp phase={ref.phase} />
         </div>
         <h1
           className={`display text-[28px] leading-tight font-semibold text-balance sm:text-[34px] ${

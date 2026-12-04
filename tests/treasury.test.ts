@@ -5,6 +5,22 @@ import { proposalSummary, requiredSupport, selectSpendTrack, spendLimits, TREASU
 import { canClaim } from "../lib/chain/treasury-spend";
 import { decodeCallTree } from "../lib/chain/call-decoder";
 import type { TrackInfo } from "../lib/chain/tracks";
+import type { ApiPromise } from "@polkadot/api";
+import { estimatedDate, readChainClock } from "../lib/chain/chain-clock";
+
+test("the dev-chain block clock skips the zero genesis timestamp", async () => {
+  const firstBlockAt = Date.UTC(2026, 11, 4);
+  const api = {
+    at: async (hash: string) => ({
+      query: { timestamp: { now: async () => hash === "0" ? 0 : firstBlockAt + (Number(hash) - 1) * 3_000 } },
+    }),
+    rpc: { chain: { getBlockHash: async (block: number) => String(block) } },
+  } as unknown as ApiPromise;
+  const clock = await readChainClock(api, "901", 901);
+  assert.equal(clock.msPerBlock, 3_000);
+  assert.equal(estimatedDate(clock, 4_885)?.getTime(), firstBlockAt + 4_884 * 3_000);
+  assert.equal((await readChainClock(api, "1", 1)).msPerBlock, null);
+});
 
 test("grant selection refuses limits from another runtime and uses exact cap boundaries", () => {
   const config = { specVersion: 42, limits: {

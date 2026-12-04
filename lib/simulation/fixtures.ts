@@ -136,6 +136,7 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
       ...demoSupport, medium_spender: requiredSupport(track, new BN(activeIssuance)),
       big_spender: vara(50_850_000), treasurer: vara(101_700_000), root: vara(508_500_000),
     } : demoSupport, payoutPeriod,
+    trackTiming: { [track.name]: { decisionPeriod: track.decisionPeriod, maxDeciding: track.maxDeciding } },
     infrastructure: isEmpty ? null : { usd: 18_000, due: "2027-09-30" },
     multisig: isEmpty ? null : { address: account(40), threshold: 3, signers: [account(41), account(42), account(43), account(44)] },
     poolUnavailable,
@@ -217,9 +218,11 @@ export function simulationFrame({ startedAt, step }: Pick<SimulationRun, "starte
     ...(stage.id === "executionFailed" ? [event(stage.offset, 0, "ExecutionFailed", ["Treasury.InsufficientPermission"])] : []),
     ...(stage.id === "nestedFailure" ? [event(stage.offset, 0, "NestedFailure", ["utility.BatchInterrupted", "Treasury.InsufficientPermission"])] : []),
     ...(stage.id === "confirmationLost" ? [
+      event(stage.offset, 2, "ConfirmAborted", [String(DEMO_REF)]),
       event(stage.offset, 1, "VoteCast", [lowVote.voter, "Replaced vote with Aye", lowVote.aye!, "1"]),
       event(stage.offset, 0, "VoteCast", [supportingVotes[1].voter, "Removed vote", supportingVotes[1].aye!]),
     ] : []),
+    ...(passed || stage.id === "confirmationLost" ? [event(CONFIRMATION_OFFSET, 2, "ConfirmStarted", [String(DEMO_REF)])] : []),
     ...(passed || stage.id === "confirmationLost" ? supportingVotes.map((vote, ordinal) =>
       event(CONFIRMATION_OFFSET, ordinal, "VoteCast", [vote.voter, "Aye", vote.aye!, "2"])) : []),
     ...(hasDecision ? [
@@ -264,7 +267,7 @@ export function simulationEvent(run: SimulationRun) {
       track: { ...track, decisionDeposit: track.decisionDeposit.toString() },
     },
     events: [
-      ...history.events.filter((event) => event.block === treasury.clock.block && !["VoteCast", "PaidOut", "Nominated", "ValidatorsOffline", "ValidatorSlashed"].includes(event.kind))
+      ...history.events.filter((event) => event.block === treasury.clock.block && event.kind !== kind && !["VoteCast", "PaidOut", "Nominated", "ValidatorsOffline", "ValidatorSlashed"].includes(event.kind))
         .reverse().map(({ kind, data, refIndex, spendIndex }) => ({ kind, data, refIndex, spendIndex })),
       ...(kind ? [{ kind, data: [String(DEMO_REF)], refIndex: DEMO_REF, spendIndex: null }] : []),
     ],

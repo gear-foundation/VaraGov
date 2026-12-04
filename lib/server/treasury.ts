@@ -8,15 +8,19 @@ import { poolBondedAccount, requiredSupport, spendLimits, TREASURY_ADDRESS } fro
 import { sameAccount } from "../chain/address";
 import { SS58_PREFIX } from "../chain/format";
 import { readSpend } from "../chain/treasury-spend";
+import { devPreviewEnabled } from "./rpc-config";
 
 function configuredJson(value?: string): unknown {
   try { return JSON.parse(value ?? "null"); } catch { return null; }
 }
 
 function infrastructurePlan() {
-  const value = configuredJson(process.env.VARA_TREASURY_INFRASTRUCTURE) as { usd?: unknown; due?: unknown } | null;
+  const config = process.env.VARA_TREASURY_INFRASTRUCTURE;
+  if (!config && devPreviewEnabled()) return { usd: 18_000, due: "2027-09-30" };
+  const value = configuredJson(config) as { usd?: unknown; due?: unknown } | null;
   return value && typeof value.usd === "number" && Number.isFinite(value.usd) && value.usd > 0 &&
-    typeof value.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.due) ? { usd: value.usd, due: value.due } : null;
+    typeof value.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.due) && Number.isFinite(Date.parse(value.due))
+    ? { usd: value.usd, due: value.due } : null;
 }
 
 function multisigConfig() {
@@ -131,6 +135,7 @@ export async function treasurySnapshot() {
     address: TREASURY_ADDRESS, clock, specVersion, limits, spends, free: liquid.toString(),
     obligations: obligations.toString(), remaining: (liquid - obligations).toString(),
     support: Object.fromEntries(tracks.map((track) => [track.name, requiredSupport(track, issuance)])),
+    trackTiming: Object.fromEntries(tracks.map(({ name, decisionPeriod, maxDeciding }) => [name, { decisionPeriod, maxDeciding }])),
     payoutPeriod: Number(at.consts.treasury.payoutPeriod.toString()),
     infrastructure: infrastructurePlan(),
     multisig: multisigConfig(),

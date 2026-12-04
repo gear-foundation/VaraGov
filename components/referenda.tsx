@@ -8,7 +8,7 @@ import { nextReferendumStage, enactmentBlock } from "@/lib/chain/referendum-timi
 import { dateLabel, estimatedDate, type ChainClock } from "@/lib/chain/chain-clock";
 import { Money, type Quote } from "./TreasuryValues";
 import { IdentityName } from "./IdentityName";
-import { ArrowUpRight, Coins, MessageSquare } from "lucide-react";
+import { ArrowUpRight, CircleHelp, Coins, MessageSquare } from "lucide-react";
 import { VotingOutlook } from "./VotingOutlook";
 import type { ReferendumOutlook } from "@/lib/chain/referendum-outlook";
 import type { BN } from "@polkadot/util";
@@ -19,8 +19,8 @@ import { percent, shortAddress } from "@/lib/chain/format";
 
 export const PHASE_LABEL: Record<Phase, string> = {
   preparing: "Preparing",
-  queueing: "Queueing",
-  deciding: "Deciding",
+  queueing: "Queued",
+  deciding: "Voting",
   confirming: "Confirming",
   approved: "Approved",
   rejected: "Rejected",
@@ -56,7 +56,33 @@ const PHASE_DOT: Record<Phase, string> = {
 const LIVE_PHASES: Phase[] = ["deciding", "confirming"];
 
 // Small-caps status mark — ledger vocabulary, not a pill.
-export function StatusPill({ phase }: { phase: Phase }) {
+export function referendumStage({ phase, decisionDepositWho }: Pick<Referendum, "phase" | "decisionDepositWho">) {
+  if (phase === "preparing") return decisionDepositWho ? "Preparing · deposit placed" : "Awaiting decision deposit";
+  return PHASE_LABEL[phase];
+}
+
+const PHASE_HELP: Record<Phase, string> = {
+  preparing: "После внесения залога заявка проходит обязательный период подготовки.",
+  queueing: "Заявка ждёт свободного слота для голосования в своём треке.",
+  deciding: "Идёт голосование. Для одобрения нужно достичь порогов одобрения и поддержки.",
+  confirming: "Оба порога достигнуты. Они должны удерживаться до конца периода подтверждения.",
+  approved: "Референдум одобрен. Результат исполнения и состояние выплаты указаны ниже.",
+  rejected: "Голосование завершилось без одобрения заявки.",
+  cancelled: "Референдум отменён до принятия решения.",
+  timedOut: "Истёк срок, отведённый на переход к голосованию.",
+  killed: "Референдум принудительно остановлен, депозиты списаны.",
+};
+
+export function ReferendumStatusHelp({ phase }: { phase: Phase }) {
+  return <details className="relative text-muted">
+    <summary className="flex cursor-pointer list-none rounded p-1 [&::-webkit-details-marker]:hidden" aria-label="What this status means">
+      <CircleHelp size={15} aria-hidden />
+    </summary>
+    <p lang="ru" className="mt-1 text-xs">{PHASE_HELP[phase]}</p>
+  </details>;
+}
+
+export function StatusPill({ phase, label = PHASE_LABEL[phase] }: { phase: Phase; label?: string }) {
   return (
     <span
       className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] ${PHASE_COLOR[phase]}`}
@@ -66,7 +92,7 @@ export function StatusPill({ phase }: { phase: Phase }) {
           LIVE_PHASES.includes(phase) ? "live-dot" : ""
         }`}
       />
-      {PHASE_LABEL[phase]}
+      {label}
     </span>
   );
 }
@@ -192,7 +218,7 @@ export function ReferendumRow({
           {heading}
         </h3>
         <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5">
-          <StatusPill phase={r.phase} />
+          <StatusPill phase={r.phase} label={referendumStage(r)} />
           <TrackBadge track={track} />
           {r.proposer && (
             <span

@@ -10,12 +10,36 @@ import { ExplorerAccount, LedgerAmount, Money, QuoteSource, freshQuote, useVaraP
 import { dateLabel, estimatedDate, estimatedEraDate } from "@/lib/chain/chain-clock";
 import { sameAccount } from "@/lib/chain/address";
 import { useTreasury, useTreasuryFees, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
-import { SPEND_TRACK_NAMES, TREASURY_OPERATING_TARGET } from "@/lib/chain/treasury";
+import { proposalSummary, SPEND_TRACK_NAMES, TREASURY_OPERATING_TARGET } from "@/lib/chain/treasury";
 import { displayTrackName } from "@/lib/chain/tracks";
 import type { TreasuryEventDto } from "@/lib/server/treasury-events";
 import { useTreasurySimulation } from "@/components/TreasurySimulation";
 import { payoutState } from "@/lib/chain/treasury-spend";
 import { blocksToDuration, DECIMALS } from "@/lib/chain/format";
+import { useDecodedCall, useReferendaList } from "@/lib/chain/hooks";
+import { ONGOING_PHASES, type Referendum } from "@/lib/chain/referenda";
+import { referendumStage } from "@/components/referenda";
+
+function PendingSpend({ referendum, quote }: { referendum: Referendum; quote?: Quote }) {
+  const { data: call } = useDecodedCall(referendum);
+  const { spends } = proposalSummary(call?.root);
+  if (!spends.length) return null;
+  return <li className="py-3 text-sm">
+    <Link className="inline-flex items-center gap-1 font-medium text-accent-ink underline-offset-4 hover:underline" href={`/referenda/${referendum.index}`}>
+      Referendum #{referendum.index} <ArrowUpRight size={14} aria-hidden />
+    </Link>
+    <p className="mt-1 text-muted">{referendumStage(referendum)}</p>
+    {spends.map((spend, index) => <p key={index} className="mt-1">Requested spend · <Money amount={spend.amount} quote={quote} /></p>)}
+  </li>;
+}
+
+function PendingSpends({ quote }: { quote?: Quote }) {
+  const { data: referenda } = useReferendaList();
+  return <ul aria-label="Pending treasury referenda" className="divide-y divide-line">
+    {referenda?.filter(({ phase }) => ONGOING_PHASES.includes(phase)).map((referendum) =>
+      <PendingSpend key={referendum.index} referendum={referendum} quote={quote} />)}
+  </ul>;
+}
 
 function TxLink({ hash }: { hash: string | null | undefined }) {
   return hash ? <a className="text-accent-ink underline" href={`https://vara.subscan.io/extrinsic/${hash}`} target="_blank" rel="noreferrer">Transaction</a> : null;
@@ -81,12 +105,12 @@ export default function TreasuryPage() {
   const simulation = useTreasurySimulation();
   const demo = simulation?.frame;
   const activeSection = useSyncExternalStore(subscribeToSection, sectionFromHash, () => defaultSection);
-  const panelProps = (id: TreasurySection) => simulation ? {
+  const panelProps = (id: TreasurySection) => ({
     role: "tabpanel",
     "aria-labelledby": `treasury-tab-${id}`,
     hidden: activeSection !== id,
     tabIndex: 0,
-  } : {};
+  });
   const live = useTreasury();
   const history = useTreasuryHistory();
   const [inflowFilter, setInflowFilter] = useState<"transfers" | "fees">("transfers");
@@ -184,13 +208,13 @@ export default function TreasuryPage() {
         </p>
       </footer>
     </section>
-    <nav aria-label="Treasury sections" role={simulation ? "tablist" : undefined} className="panel sticky top-14 z-[calc(var(--z-sticky)-1)] grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap">
-      {SECTION_LINKS.map(([id, label], index) => simulation
-        ? <button key={id} type="button" role="tab" id={`treasury-tab-${id}`} aria-controls={id}
+    <nav aria-label="Treasury sections" role="tablist" className="panel sticky top-14 z-[calc(var(--z-sticky)-1)] grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap">
+      {SECTION_LINKS.map(([id, label], index) => (
+        <button key={id} type="button" role="tab" id={`treasury-tab-${id}`} aria-controls={id}
           aria-selected={activeSection === id} tabIndex={activeSection === id ? 0 : -1}
           onClick={() => selectSection(id)} onKeyDown={(event) => handleTabKey(event, index)}
           className={`btn justify-center !border-transparent !px-1 !py-2 !text-xs sm:!px-3 sm:!text-sm ${activeSection === id ? "bg-accent-soft text-accent-ink" : "btn-ghost"}`}>{label}</button>
-        : <a key={id} href={`#${id}`} className="btn btn-ghost justify-center !border-transparent !px-1 !py-2 !text-xs sm:!px-3 sm:!text-sm">{label}</a>)}
+      ))}
     </nav>
     <section id="spends" {...panelProps("spends")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -217,6 +241,7 @@ export default function TreasuryPage() {
           </>}
         </div>
       </div>}
+      {!simulation && activeSection === "spends" && <PendingSpends quote={quote} />}
       {([["Open", openSpends], ["History", pastSpends]] as const).map(([label, rows]) => rows.length > 0 &&
       <div key={label} className="mt-4">
       <h3 className="label-serif">{label}</h3>
@@ -274,40 +299,36 @@ export default function TreasuryPage() {
         </>}
       </div> : <p className="text-sm text-muted">{treasury.poolUnavailable ? "Pool data unavailable." : "The treasury does not currently belong to a pool."}</p>}
     </section>
-    <div className={simulation ? undefined : "grid items-start gap-4 lg:grid-cols-2"}
-      hidden={!!simulation && activeSection !== "operations" && activeSection !== "infrastructure"}>
-      <section id="operations" {...panelProps("operations")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
-        <h2 className="display mb-3 text-xl font-semibold">Operations multisig</h2>
-        {multisig ? <div className="space-y-2 text-sm">
-          <p>Multisig address · <ExplorerAccount address={multisig.address} /></p>
-          <p className="font-medium">Members · {multisig.threshold} of {multisig.signers.length} must sign</p>
-          <ul>{multisig.signers.map((address) => <li key={address}><ExplorerAccount address={address} /></li>)}</ul>
-          <p>Starts withdrawals, returns unlocked funds to the treasury, adds funds to the pool and nominates validators. Grant recipients are decided by referendum.</p>
-        </div> : <p className="text-sm text-muted">Multisig membership has not been configured.</p>}
-        {!!pool?.proxies.length && <h3 className="mt-4 text-sm font-medium">Treasury proxies</h3>}
-        {pool?.proxies.map((proxy) => <p key={`${proxy.delegate}-${proxy.proxyType}`} className="text-sm">
-          <ExplorerAccount address={proxy.delegate} /> · {proxy.proxyType === "TreasuryPoolWithdraw" ? "Can return unlocked funds to the treasury"
-            : proxy.proxyType === "TreasuryPoolOperator" ? "Can manage pool deposits and withdrawals" : proxy.proxyType}</p>)}
-        {operations.length > 0 && <ul className="mt-3 divide-y divide-line">{operations.map((event) => <li key={`${event.block}:${event.ordinal}`} className="py-2 text-sm">
-          {event.kind === "Unbonded" || event.kind === "Withdrawn" ? <>
-            {event.kind === "Unbonded" ? "Pool withdrawal started" : "Funds returned to treasury"} · <Money amount={event.data[2]} quote={quote} />
-            {simulation && event.kind === "Unbonded" && event.data[5] && <> · Multisig <ExplorerAccount address={event.data[5]} /></>}
-          </> : event.kind} · {event.refIndex !== null ? <Link href={`/referenda/${event.refIndex}`}>Referendum #{event.refIndex}</Link> : <span className="text-nay">No verified referendum link</span>} · {dateLabel(new Date(event.timestamp))} <TxLink hash={event.txHash} />
-          {event.kind === "Nominated" && <ul className="mt-1 pl-3">{event.data.map((address) => <li key={address}><ExplorerAccount address={address} /></li>)}</ul>}
-        </li>)}</ul>}
-      </section>
-      <section id="infrastructure" {...panelProps("infrastructure")} className="panel scroll-mt-36 p-5 sm:scroll-mt-28 sm:p-6">
-        <h2 className="display mb-3 text-xl font-semibold">Validators and infrastructure</h2>
-        <p className="text-sm">{treasury.infrastructure ? <>
-          ${treasury.infrastructure.usd.toLocaleString("en-US")}
-          {simulation ? <> is required by <time dateTime={treasury.infrastructure.due}>
-            {new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(treasury.infrastructure.due))}
-          </time>.</> : " planned"}
-          {quote && <> (≈ {new BigNumber(treasury.infrastructure.usd).div(quote.usd).toFormat(0)} VARA)</>}
-          {!simulation && <> · {treasury.infrastructure.due}</>}
-        </> : "Funding estimate and deadline have not been configured."}</p>
-      </section>
-    </div>
+    <section id="operations" {...panelProps("operations")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
+      <h2 className="display mb-3 text-xl font-semibold">Operations multisig</h2>
+      {multisig ? <div className="space-y-2 text-sm">
+        <p>Multisig address · <ExplorerAccount address={multisig.address} /></p>
+        <p className="font-medium">Members · {multisig.threshold} of {multisig.signers.length} must sign</p>
+        <ul>{multisig.signers.map((address) => <li key={address}><ExplorerAccount address={address} /></li>)}</ul>
+        <p>Starts withdrawals, returns unlocked funds to the treasury, adds funds to the pool and nominates validators. Grant recipients are decided by referendum.</p>
+      </div> : <p className="text-sm text-muted">Multisig membership has not been configured.</p>}
+      {!!pool?.proxies.length && <h3 className="mt-4 text-sm font-medium">Treasury proxies</h3>}
+      {pool?.proxies.map((proxy) => <p key={`${proxy.delegate}-${proxy.proxyType}`} className="text-sm">
+        <ExplorerAccount address={proxy.delegate} /> · {proxy.proxyType === "TreasuryPoolWithdraw" ? "Can return unlocked funds to the treasury"
+          : proxy.proxyType === "TreasuryPoolOperator" ? "Can manage pool deposits and withdrawals" : proxy.proxyType}</p>)}
+      {operations.length > 0 && <ul className="mt-3 divide-y divide-line">{operations.map((event) => <li key={`${event.block}:${event.ordinal}`} className="py-2 text-sm">
+        {event.kind === "Unbonded" || event.kind === "Withdrawn" ? <>
+          {event.kind === "Unbonded" ? "Pool withdrawal started" : "Funds returned to treasury"} · <Money amount={event.data[2]} quote={quote} />
+          {simulation && event.kind === "Unbonded" && event.data[5] && <> · Multisig <ExplorerAccount address={event.data[5]} /></>}
+        </> : event.kind} · {event.refIndex !== null ? <Link href={`/referenda/${event.refIndex}`}>Referendum #{event.refIndex}</Link> : <span className="text-nay">No verified referendum link</span>} · {dateLabel(new Date(event.timestamp))} <TxLink hash={event.txHash} />
+        {event.kind === "Nominated" && <ul className="mt-1 pl-3">{event.data.map((address) => <li key={address}><ExplorerAccount address={address} /></li>)}</ul>}
+      </li>)}</ul>}
+    </section>
+    <section id="infrastructure" {...panelProps("infrastructure")} className="panel scroll-mt-36 p-5 sm:scroll-mt-28 sm:p-6">
+      <h2 className="display mb-3 text-xl font-semibold">Validators and infrastructure</h2>
+      <p className="text-sm">{treasury.infrastructure ? <>
+        ${treasury.infrastructure.usd.toLocaleString("en-US")}
+        {" is required by "}<time dateTime={treasury.infrastructure.due}>
+          {new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" }).format(new Date(treasury.infrastructure.due))}
+        </time>.
+        {quote && <> (≈ {new BigNumber(treasury.infrastructure.usd).div(quote.usd).toFormat(0)} VARA)</>}
+      </> : "Funding estimate and deadline have not been configured."}</p>
+    </section>
     <section id="limits" {...panelProps("limits")} className="panel scroll-mt-36 sm:scroll-mt-28 p-5 sm:p-6">
       <h2 className="display mb-2 text-xl font-semibold">Track limits</h2>
       <p className="mb-4 text-sm text-muted">Each cap applies to one referendum. Minimum support is the lowest threshold, reached at the end of voting.{simulation && " Demo values shown."}</p>
@@ -316,8 +337,8 @@ export default function TreasuryPage() {
         {[...SPEND_TRACK_NAMES, "root"].map((track) => <li key={track} className="grid gap-2 py-3 text-sm sm:grid-cols-[1fr_1fr_1fr] sm:gap-4">
           <div>
             <h3 className="font-medium">{displayTrackName(track)}</h3>
-            {demo?.track.name === track && <p className="mt-1 text-xs text-muted">
-              {blocksToDuration(demo.track.decisionPeriod)} voting period · {demo.track.maxDeciding} concurrent votes
+            {treasury.trackTiming[track] && <p className="mt-1 text-xs text-muted">
+              {blocksToDuration(treasury.trackTiming[track].decisionPeriod)} voting period · {treasury.trackTiming[track].maxDeciding} concurrent referenda
             </p>}
           </div>
           <dl className="grid grid-cols-2 gap-2 sm:col-span-2 sm:gap-4">

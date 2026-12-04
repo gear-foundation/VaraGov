@@ -62,7 +62,9 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
   </div>;
 }
 
-function Funding({ item, treasury, quote, expectedEnactment }: { item: ProposedSpend; treasury: TreasurySnapshot; quote?: Quote; expectedEnactment: number | null }) {
+function Funding({ item, treasury, quote, expectedEnactment, confirming }: {
+  item: ProposedSpend; treasury: TreasurySnapshot; quote?: Quote; expectedEnactment: number | null; confirming: boolean;
+}) {
   const amount = BigInt(item.amount);
   const free = BigInt(treasury.free);
   const committed = BigInt(treasury.remaining);
@@ -92,6 +94,9 @@ function Funding({ item, treasury, quote, expectedEnactment }: { item: ProposedS
     {pending > BigInt(0) && <p>
       Pool withdrawal started · <Money amount={pending.toString()} quote={quote} />.
       {covers?.ready ? " Enough has unlocked and can be returned to the treasury." : unlockDate ? ` Enough is expected to unlock around ${dateLabel(unlockDate)}.` : ""}
+    </p>}
+    {confirming && pending === BigInt(0) && requiredWithdrawal > BigInt(0) && pool && <p className="text-warn">
+      The voting thresholds have been reached. The operations multisig can start the pool withdrawal now.
     </p>}
     {requiredWithdrawal > BigInt(0) && <p className="text-muted">
       Additional pool withdrawal to cover this request and preserve the reserve · <Money amount={requiredWithdrawal.toString()} quote={quote} />.
@@ -176,15 +181,14 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
     const paid = events.find((event) => event.kind === "Paid" && event.spendIndex === spend.spendIndex);
     if (paid) timeline.push([`Paid · spend #${spend.spendIndex}`, paid.block, false]);
   }
-  const interrupted = simulation?.frame?.stage.id === "confirmationLost";
-  if (interrupted && clock) {
-    const lastSupportVote = recent.find((event) => event.data[1] === "Aye");
-    if (lastSupportVote) timeline.push(["Confirmation started", lastSupportVote.block, false]);
-    timeline.push(["Confirmation stopped", clock.block, false]);
+  const confirmationEvents = events.filter((event) => ["ConfirmStarted", "ConfirmAborted"].includes(event.kind));
+  const interrupted = referendum.phase === "deciding" && confirmationEvents[0]?.kind === "ConfirmAborted" ? confirmationEvents[0] : null;
+  for (const event of confirmationEvents) {
+    timeline.push([event.kind === "ConfirmStarted" ? "Confirmation started" : "Confirmation stopped", event.block, false]);
   }
   return <>
     {summary.spends.some((spend) => spend.validFrom !== null) && <p role="alert" className="panel border-nay p-4 text-nay">This spend sets a delayed payout date (valid_from). Treasury rules do not allow delayed payouts. Review the call before voting.</p>}
-    {interrupted && <p role="status" className="panel border-warn p-4 text-warn">Confirmation stopped on {dateLabel(clock ? new Date(clock.timestamp) : null)} because support fell below the requirement. Voting continues until {dateLabel(estimatedDate(clock, deciding !== null && track ? deciding + track.decisionPeriod : null))}.</p>}
+    {interrupted && <p role="status" className="panel border-warn p-4 text-warn">Confirmation stopped on {dateLabel(new Date(interrupted.timestamp))} after a voting threshold was no longer met. Voting continues{deciding !== null && track && clock?.msPerBlock ? ` until ${dateLabel(estimatedDate(clock, deciding + track.decisionPeriod))}` : ""}.</p>}
     {mismatch && <p role="alert" className="panel border-nay p-4 text-nay">The application’s amount or beneficiary differs from the on-chain call. Review the call before voting.</p>}
     <section className="panel p-5 sm:p-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -250,7 +254,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
     </section>
     {(summary.spends.length > 0 || approved.length > 0) && <section id="payout" className="panel scroll-mt-20 p-5 sm:p-6">
       <h2 className="display mb-3 text-xl font-semibold">Funding and payout</h2>
-      {approved.length === 0 && failed.length === 0 && !endedWithoutApproval && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} />}
+      {approved.length === 0 && failed.length === 0 && !endedWithoutApproval && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} confirming={referendum.phase === "confirming"} />}
       {approved.length === 0 && <p className="mt-3 rounded-md border border-dashed border-line-strong p-3 text-sm text-muted">
         {failed.length ? "The referendum passed, but execution failed. No spend was created and no payout is available. A new referendum is needed."
           : referendum.phase === "killed" ? "Governance stopped the referendum and its deposits were taken. No payout is available."

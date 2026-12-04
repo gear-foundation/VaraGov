@@ -1,4 +1,7 @@
+import { devPreviewEnabled } from "@/lib/server/rpc-config";
+
 export async function GET() {
+  if (devPreviewEnabled()) return Response.json({ usd: 0.0004, updatedAt: Date.now(), source: "dev-preview" });
   try {
     const key = process.env.COINGECKO_DEMO_API_KEY;
     const response = await fetch(

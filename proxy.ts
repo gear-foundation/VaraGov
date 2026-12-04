@@ -15,6 +15,7 @@ export function proxy(request: NextRequest) {
     });
   }
   if (!simulation) return NextResponse.next({ headers: privateHeaders });
+  if (path === "/_next/image") return NextResponse.next({ headers: privateHeaders });
   if (path === "/" || path === "/referenda") {
     return NextResponse.redirect(new URL("/treasury", request.url), { headers: privateHeaders });
   }
@@ -25,5 +26,6 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static/|favicon.ico$|icons/).*)"],
+  // The image optimizer reads these public assets without forwarding preview credentials.
+  matcher: ["/((?!_next/static/|favicon.ico$|icons/|brand/varagov-wordmark-light\\.jpg$|brand/varagov-wordmark-dark\\.png$).*)"],
 };

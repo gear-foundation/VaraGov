@@ -113,6 +113,10 @@ overlap with other chains.
 
 - Build and run with `VARA_DEV_PREVIEW=1`. Set `TREASURY_SIMULATION=0`
   and keep `TREASURY_SIMULATION_PASSWORD` for the preview login (`preview`).
+- The dev preview uses a labeled test rate of $0.0004 per VARA and defaults to
+  $18,000 in infrastructure funding by September 30, 2027. Set
+  `VARA_TREASURY_INFRASTRUCTURE` to override the test funding plan. The network
+  still determines treasury balances, track parameters and referendum stages.
 - At runtime set `VARA_RPC_URL` to the node WebSocket endpoint for the web
   server and worker. If the browser needs a different address for the same
   node, set `VARA_BROWSER_RPC_URL` on the web service. Any RPC override replaces
