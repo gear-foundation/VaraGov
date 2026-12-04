@@ -10,10 +10,14 @@ function matches(actual: string | null, expected: string) {
   return timingSafeEqual(digest(actual), digest(expected));
 }
 
-export function simulationUser(request: Request) {
+export function previewUser(request: Request) {
   const password = process.env.TREASURY_SIMULATION_PASSWORD;
-  return simulationEnabled() && !!password && matches(request.headers.get("authorization"),
+  return !!password && matches(request.headers.get("authorization"),
     `Basic ${Buffer.from(`preview:${password}`).toString("base64")}`);
+}
+
+export function simulationUser(request: Request) {
+  return simulationEnabled() && previewUser(request);
 }
 
 export function simulationBot(request: Request) {

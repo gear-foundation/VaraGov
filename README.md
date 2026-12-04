@@ -103,3 +103,23 @@ separate test instance in the production hosting environment with treasury
 operations and the public feed disabled. The live monitor keeps its normal
 RPC source and cursor. The feed can include additional transition kinds
 even when the monitoring adapter has no formatter for them yet.
+
+## Dev-node preview with on-chain test data
+
+Run an isolated Vara development node with archive state. The browser,
+web server, indexer and backfills must point at that same chain. Use a fresh
+Postgres database for its index because referendum IDs and block numbers can
+overlap with other chains.
+
+- Build and run with `VARA_DEV_PREVIEW=1`. Set `TREASURY_SIMULATION=0`
+  and keep `TREASURY_SIMULATION_PASSWORD` for the preview login (`preview`).
+- At runtime set `VARA_RPC_URL` to the node WebSocket endpoint for the web
+  server and worker. If the browser needs a different address for the same
+  node, set `VARA_BROWSER_RPC_URL` on the web service. Any RPC override replaces
+  the default endpoints, including for archive queries.
+- For a local process, use `ws://127.0.0.1:9944`. For an HTTPS deployment
+  with a locally hosted node, use a reachable `wss://` endpoint. Keep the node
+  running while the test stand is in use.
+- Apply `prisma migrate deploy` in the test database and run the worker with
+  the same `DATABASE_URL` and `VARA_RPC_URL`. Start the worker before submitting
+  transactions, or backfill the desired block interval afterwards.

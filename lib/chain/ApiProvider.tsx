@@ -10,14 +10,7 @@ import {
 } from "react";
 import { humanizeReadError } from "./errors";
 
-// Order = priority. WsProvider auto-rotates to the next endpoint on failure.
-export const RPC_ENDPOINTS = [
-  "wss://rpc.vara.network",
-  "wss://archive-rpc.vara-network.io",
-  "wss://archive.vara-network.io",
-];
-
-export const ARCHIVE_ENDPOINT = "wss://archive-rpc.vara-network.io";
+import { RPC_ENDPOINTS, rpcEndpoints } from "./rpc-endpoints";
 
 type ApiContextValue = {
   api: ApiPromise | null;
@@ -33,7 +26,7 @@ const ApiContext = createContext<ApiContextValue>({
   error: null,
 });
 
-export function ApiProvider({ children }: { children: ReactNode }) {
+export function ApiProvider({ children, rpc }: { children: ReactNode; rpc?: string }) {
   const [value, setValue] = useState<ApiContextValue>({
     api: null,
     connected: false,
@@ -45,7 +38,7 @@ export function ApiProvider({ children }: { children: ReactNode }) {
     let unsub: (() => void) | undefined;
     let dead = false;
 
-    const provider = new WsProvider(RPC_ENDPOINTS);
+    const provider = new WsProvider(rpcEndpoints(rpc, RPC_ENDPOINTS));
     const api = new ApiPromise({ provider, noInitWarn: true });
 
     api.on("connected", () =>
@@ -82,7 +75,7 @@ export function ApiProvider({ children }: { children: ReactNode }) {
       unsub?.();
       api.disconnect().catch(() => {});
     };
-  }, []);
+  }, [rpc]);
 
   return <ApiContext.Provider value={value}>{children}</ApiContext.Provider>;
 }

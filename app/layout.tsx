@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { TreasurySimulation } from "@/components/TreasurySimulation";
+import { browserRpc, devPreviewEnabled } from "@/lib/server/rpc-config";
 import { simulationEnabled } from "@/lib/server/treasury-simulation-auth";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -42,7 +43,9 @@ const themeInit = `try{if(localStorage.theme==="dark")document.documentElement.c
 
 export default async function RootLayout({ children }: LayoutProps<"/">) {
   const simulation = simulationEnabled();
-  if (simulation) await connection();
+  const devPreview = devPreviewEnabled();
+  if (simulation || devPreview) await connection();
+  const rpc = simulation ? undefined : browserRpc();
   return (
     <html
       lang="en"
@@ -52,9 +55,10 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col">
         <script dangerouslySetInnerHTML={{ __html: themeInit }} />
         <div className="scene" aria-hidden />
-        <Providers simulation={simulation}>
+        <Providers simulation={simulation} rpc={rpc}>
           <Header simulation={simulation} />
           <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-8">
+            {devPreview && !simulation && <p className="mb-4 text-sm font-medium text-warn">Vara dev network · on-chain test data</p>}
             {simulation ? <TreasurySimulation>{children}</TreasurySimulation> : children}
           </main>
         </Providers>

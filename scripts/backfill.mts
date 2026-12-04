@@ -2,7 +2,7 @@
 // final tallies from terminal events, voter lists from parent-block state.
 // Run: npx tsx scripts/backfill.mts   (DATABASE_URL in .env)
 import "dotenv/config";
-import { ApiPromise, WsProvider } from "@polkadot/api";
+import { getArchiveApi } from "../lib/server/chain";
 import { prisma } from "../lib/server/db";
 import {
   TERMINAL_EVENTS,
@@ -12,18 +12,10 @@ import {
 } from "../lib/server/indexer";
 import { parseReferendumInfo } from "../lib/chain/referenda";
 
-const ARCHIVE_ENDPOINTS = [
-  "wss://archive-rpc.vara-network.io",
-  "wss://archive.vara-network.io",
-];
-
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 async function main() {
-  const api = await ApiPromise.create({
-    provider: new WsProvider(ARCHIVE_ENDPOINTS),
-    noInitWarn: true,
-  });
+  const api = await getArchiveApi();
   const count = (
     (await api.query.referenda.referendumCount()) as any
   ).toNumber();

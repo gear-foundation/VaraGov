@@ -6,6 +6,7 @@ COPY prisma ./prisma
 RUN npm ci --no-audit --no-fund
 COPY . .
 ARG TREASURY_SIMULATION=0
+ARG VARA_DEV_PREVIEW=0
 RUN npm run build && npm run build:worker \
  && npm prune --omit=dev --no-audit --no-fund \
  && rm -rf .next/standalone/node_modules

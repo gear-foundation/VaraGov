@@ -2,7 +2,8 @@
 // snapshots votes near referendum finish, and keeps a resume cursor.
 // Run: npx tsx worker/worker.mts   (DATABASE_URL in .env)
 import "dotenv/config";
-import { ApiPromise, WsProvider } from "@polkadot/api";
+import type { ApiPromise } from "@polkadot/api";
+import { getArchiveApi } from "../lib/server/chain";
 import { prisma } from "../lib/server/db";
 import {
   enrichMissingElectorates,
@@ -17,10 +18,6 @@ import { parseReferendumInfo, ONGOING_PHASES } from "../lib/chain/referenda";
 
 import { recordTreasuryBlock } from "../lib/server/treasury-events";
 
-const ARCHIVE_ENDPOINTS = [
-  "wss://archive-rpc.vara-network.io",
-  "wss://archive.vara-network.io",
-];
 const SNAPSHOT_INTERVAL = 100; // blocks (~5 min) between ongoing-referenda syncs
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -72,10 +69,7 @@ async function syncOngoing(api: ApiPromise, atBlock: number): Promise<void> {
 }
 
 async function main() {
-  const api = await ApiPromise.create({
-    provider: new WsProvider(ARCHIVE_ENDPOINTS),
-    noInitWarn: true,
-  });
+  const api = await getArchiveApi();
   console.log(`[worker] connected: ${(await api.rpc.system.chain()).toString()}`);
 
   const enrichment = await enrichMissingElectorates(api);

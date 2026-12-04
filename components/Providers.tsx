@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import { ApiProvider } from "@/lib/chain/ApiProvider";
 import { WalletProvider } from "@/lib/chain/wallet";
 
-export function Providers({ children, simulation = false }: { children: ReactNode; simulation?: boolean }) {
+export function Providers({ children, simulation = false, rpc }: { children: ReactNode; simulation?: boolean; rpc?: string }) {
   const [queryClient] = useState(
     () =>
       new QueryClient({
@@ -14,7 +14,7 @@ export function Providers({ children, simulation = false }: { children: ReactNod
   );
   return (
     <QueryClientProvider client={queryClient}>
-      {simulation ? children : <ApiProvider><WalletProvider>{children}</WalletProvider></ApiProvider>}
+      {simulation ? children : <ApiProvider rpc={rpc}><WalletProvider>{children}</WalletProvider></ApiProvider>}
     </QueryClientProvider>
   );
 }

@@ -1,15 +1,7 @@
 import { ApiPromise, WsProvider } from "@polkadot/api";
 
-const ENDPOINTS = [
-  "wss://rpc.vara.network",
-  "wss://archive-rpc.vara-network.io",
-  "wss://archive.vara-network.io",
-];
-
-const ARCHIVE_ENDPOINTS = [
-  "wss://archive-rpc.vara-network.io",
-  "wss://archive.vara-network.io",
-];
+import { ARCHIVE_ENDPOINTS, RPC_ENDPOINTS, rpcEndpoints } from "../chain/rpc-endpoints";
+import { serverRpc } from "./rpc-config";
 
 const g = globalThis as unknown as {
   varaApi?: Promise<ApiPromise>;
@@ -20,7 +12,7 @@ const g = globalThis as unknown as {
 export function getServerApi(): Promise<ApiPromise> {
   if (!g.varaApi) {
     g.varaApi = ApiPromise.create({
-      provider: new WsProvider(ENDPOINTS),
+      provider: new WsProvider(rpcEndpoints(serverRpc(), RPC_ENDPOINTS)),
       noInitWarn: true,
     });
   }
@@ -31,7 +23,7 @@ export function getServerApi(): Promise<ApiPromise> {
 export function getArchiveApi(): Promise<ApiPromise> {
   if (!g.varaArchiveApi) {
     g.varaArchiveApi = ApiPromise.create({
-      provider: new WsProvider(ARCHIVE_ENDPOINTS),
+      provider: new WsProvider(rpcEndpoints(serverRpc(), ARCHIVE_ENDPOINTS)),
       noInitWarn: true,
     });
   }
