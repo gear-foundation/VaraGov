@@ -25,7 +25,7 @@ export function VotingOutlook({ outlook, compact = false, clock }: {
     .filter(Boolean).join(" and ");
   const remaining = (block: number) => {
     const date = estimatedDate(clock, block);
-    return date ? dateLabel(date) : `block #${block.toLocaleString()}`;
+    return date ? `${dateLabel(date)} (block #${block.toLocaleString()})` : `block #${block.toLocaleString()}`;
   };
   return (
     <div className={compact ? "mt-2 text-xs" : "rounded-[3px] border border-line bg-surface-2 p-3 text-xs"}>
@@ -42,14 +42,14 @@ export function VotingOutlook({ outlook, compact = false, clock }: {
       {outlook.approvalBlock !== null && (
         <p className="tnum mt-1 leading-relaxed text-muted">
           {outlook.state === "confirming"
-            ? `Confirmation ends ~${remaining(outlook.approvalBlock)}`
+            ? `Confirmation ends around ${remaining(outlook.approvalBlock)}`
             : compact
-              ? `May be approved ~${remaining(outlook.approvalBlock)}`
-              : `Estimated approval ~${remaining(outlook.approvalBlock)}`}
+              ? `May be approved around ${remaining(outlook.approvalBlock)}`
+              : `Could be approved around ${remaining(outlook.approvalBlock)}`}
         </p>
       )}
       {!compact && outlook.state === "below" && outlook.confirmationBlock !== null && (
-        <p className="tnum mt-1 leading-relaxed text-muted">Both thresholds may be met ~{remaining(outlook.confirmationBlock)} as requirements decrease.</p>
+        <p className="tnum mt-1 leading-relaxed text-muted">Both thresholds may be met around {remaining(outlook.confirmationBlock)} as requirements decrease.</p>
       )}
       {outlook.state === "below" && outlook.approvalBlock === null && (
         <p className="mt-1 leading-relaxed text-muted">More votes are needed to meet the thresholds.</p>

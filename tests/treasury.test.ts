@@ -2,9 +2,25 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BN } from "@polkadot/util";
 import { proposalSummary, requiredSupport, selectSpendTrack, spendLimits, TREASURY_ADDRESS } from "../lib/chain/treasury";
-import { canClaim } from "../lib/chain/treasury-spend";
+import { canClaim, latestSpendPayment, payoutState } from "../lib/chain/treasury-spend";
 import { decodeCallTree } from "../lib/chain/call-decoder";
 import type { TrackInfo } from "../lib/chain/tracks";
+import type { ApiPromise } from "@polkadot/api";
+import { estimatedDate, readChainClock } from "../lib/chain/chain-clock";
+
+test("the block clock skips an uninitialized genesis timestamp", async () => {
+  const firstBlockAt = Date.UTC(2026, 11, 4);
+  const api = {
+    at: async (hash: string) => ({
+      query: { timestamp: { now: async () => hash === "0" ? 0 : firstBlockAt + (Number(hash) - 1) * 3_000 } },
+    }),
+    rpc: { chain: { getBlockHash: async (block: number) => String(block) } },
+  } as unknown as ApiPromise;
+  const clock = await readChainClock(api, "901", 901);
+  assert.equal(clock.msPerBlock, 3_000);
+  assert.equal(estimatedDate(clock, 4_885)?.getTime(), firstBlockAt + 4_884 * 3_000);
+  assert.equal((await readChainClock(api, "1", 1)).msPerBlock, null);
+});
 
 test("grant selection refuses limits from another runtime and uses exact cap boundaries", () => {
   const config = { specVersion: 42, limits: {
@@ -41,6 +57,16 @@ test("payout permits first payable block and retry but excludes expiry and an ex
   assert.equal(canClaim({ ...spend, status: "failed" }, 14), true);
   assert.equal(canClaim({ ...spend, status: "attempted" }, 14), false);
   assert.equal(canClaim(spend, 15), false);
+});
+
+test("a failed attempt supersedes its earlier Paid event until a successful retry", () => {
+  const spend = { index: 2, amount: "123", beneficiary: TREASURY_ADDRESS, validFrom: 10, expireAt: 15, status: "failed" as const };
+  const params = { spend, block: 12, validFrom: 10, expires: 15, free: "123" };
+  const attempt = { kind: "Paid", spendIndex: 2 };
+  const failure = { kind: "PaymentFailed", spendIndex: 2 };
+  assert.equal(payoutState({ ...params, paid: latestSpendPayment([failure, attempt], 2)?.kind === "Paid" }), "Payout failed · retry available");
+  assert.equal(payoutState({ ...params, paid: latestSpendPayment([attempt, failure, attempt], 2)?.kind === "Paid" }), "Paid");
+  assert.equal(payoutState({ ...params, block: 15 }), "Expired · not paid");
 });
 
 test("required support rounds up to the first integer balance meeting the chain threshold", () => {

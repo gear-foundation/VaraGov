@@ -15,6 +15,7 @@ export type TreasuryEventDto = {
 
 const OPERATIONS = new Set(["Bonded", "Unbonded", "Withdrawn", "PaidOut", "StateChanged", "RolesUpdated", "PoolSlashed", "UnbondingPoolSlashed"]);
 const SPENDS = new Set(["AssetSpendApproved", "AssetSpendVoided", "Paid", "PaymentFailed", "SpendProcessed"]);
+const CONFIRMATION = new Set(["ConfirmStarted", "ConfirmAborted"]);
 const FAILURES: Record<string, number> = {
   "utility.DispatchedAs": 0, "utility.BatchInterrupted": 1, "utility.ItemFailed": 0,
   "proxy.ProxyExecuted": 0, "multisig.MultisigExecuted": 4, "whitelist.WhitelistedCallDispatched": 1,
@@ -31,7 +32,8 @@ export async function recordTreasuryBlock(api: ApiPromise, at: any, hash: string
   for (const { event, phase } of events) {
     if (phase.isApplyExtrinsic && event.section === "system" && event.method === "ExtrinsicSuccess") successful.add(phase.asApplyExtrinsic.toNumber());
   }
-  if (successful.size < 2 && events.every(({ event }) => !relevant.has(event.section))) return;
+  if (successful.size < 2 && events.every(({ event }) => !relevant.has(event.section) &&
+    !(event.section === "referenda" && CONFIRMATION.has(event.method)))) return;
 
   const taskEvents = events.filter(({ event }) => event.section === "scheduler" &&
     ["Dispatched", "CallUnavailable"].includes(event.method) && event.data[1]?.isSome);
@@ -92,6 +94,7 @@ export async function recordTreasuryBlock(api: ApiPromise, at: any, hash: string
     }
     if (section === "treasury" && method === "Awarded") return [{ ...base, kind: "LegacyAwarded" }];
     if (section === "treasury" && SPENDS.has(method)) return [{ ...base, kind: method, spendIndex: Number(fields[0]) }];
+    if (section === "referenda" && CONFIRMATION.has(method)) return [{ ...base, refIndex: Number(fields[0]), kind: method }];
     if (section === "balances" && method === "Transfer" &&
       (sameAccount(fields[0], TREASURY_ADDRESS) || sameAccount(fields[1], TREASURY_ADDRESS))) return [{ ...base, kind: "Transfer" }];
     if (section === "nominationPools" && OPERATIONS.has(method) &&
@@ -173,7 +176,7 @@ export async function treasuryHistory(refIndex?: number) {
   });
   const spendIndices = approvalRows.flatMap((row) => row.spendIndex === null ? [] : [row.spendIndex]);
   const history = await prisma.treasuryEvent.findMany({
-    where: refIndex === undefined ? { kind: { notIn: ["Transfer", "Executed", "NestedFailure", "ExecutionFailed", "VoteCast", "ValidatorSlashed", "ValidatorsOffline"] } }
+    where: refIndex === undefined ? { kind: { notIn: ["Transfer", "Executed", "NestedFailure", "ExecutionFailed", "VoteCast", ...CONFIRMATION, "ValidatorSlashed", "ValidatorsOffline"] } }
       : { OR: [{ refIndex }, { spendIndex: { in: spendIndices } }] },
     orderBy: [{ block: "desc" }, { ordinal: "desc" }], take: 200,
   });

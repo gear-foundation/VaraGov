@@ -8,12 +8,12 @@ import { useApi } from "@/lib/chain/ApiProvider";
 import { useWallet } from "@/lib/chain/wallet";
 import { isTxPending, TX_LABEL, useSendTx } from "@/lib/chain/tx";
 import { sameAccount } from "@/lib/chain/address";
-import { canClaim, type TreasurySpend } from "@/lib/chain/treasury-spend";
+import { canClaim, latestSpendPayment, payoutState, type TreasurySpend } from "@/lib/chain/treasury-spend";
 import { parseVaraAmount } from "@/lib/chain/amount";
 import { useTreasury, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
 import { enactmentBlock, nextReferendumStage } from "@/lib/chain/referendum-timing";
 import { dateLabel, estimatedDate, estimatedEraDate } from "@/lib/chain/chain-clock";
-import { proposalSummary, type ProposedSpend } from "@/lib/chain/treasury";
+import { proposalSummary, TREASURY_OPERATING_TARGET, type ProposedSpend } from "@/lib/chain/treasury";
 import type { TreasurySnapshot } from "@/lib/server/treasury";
 import type { RefContent } from "@/lib/content";
 import type { Referendum, DecodedCall } from "@/lib/chain/referenda";
@@ -61,7 +61,9 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
   </div>;
 }
 
-function Funding({ item, treasury, quote, expectedEnactment }: { item: ProposedSpend; treasury: TreasurySnapshot; quote?: Quote; expectedEnactment: number | null }) {
+function Funding({ item, treasury, quote, expectedEnactment, confirming }: {
+  item: ProposedSpend; treasury: TreasurySnapshot; quote?: Quote; expectedEnactment: number | null; confirming: boolean;
+}) {
   const amount = BigInt(item.amount);
   const free = BigInt(treasury.free);
   const committed = BigInt(treasury.remaining);
@@ -81,18 +83,25 @@ function Funding({ item, treasury, quote, expectedEnactment }: { item: ProposedS
   const payoutDate = enactmentDate && (amount <= available || unlockDate)
     ? new Date(Math.max(enactmentDate.getTime(), unlockDate?.getTime() ?? 0)) : null;
   const deadline = expectedStart === null ? null : estimatedDate(treasury.clock, expectedStart + treasury.payoutPeriod);
+  const pending = unlocking.reduce((sum, entry) => sum + BigInt(entry.amount ?? 0), BigInt(0));
+  const reserve = BigInt(TREASURY_OPERATING_TARGET);
+  const requiredWithdrawal = BigInt(treasury.obligations) + amount + reserve - free - pending;
   return <div className="mt-2 space-y-1 text-sm">
-    <p>Liquid treasury balance · <Money amount={free.toString()} quote={quote} />. Available after existing commitments · <Money amount={available.toString()} quote={quote} />.</p>
-    {amount > available && <p className="text-muted">
-      Additional funding needed · <Money amount={(amount - available).toString()} quote={quote} />.
-      {covers && pool ? covers.ready ? " Existing pool funds can be withdrawn now."
-        : ` Current withdrawals may cover the gap around ${dateLabel(estimatedEraDate(treasury.clock, covers.era, pool))}.`
-        : " No sufficient withdrawal is confirmed."}
+    <p>The treasury has <Money amount={free.toString()} quote={quote} /> liquid. This proposal requests <Money amount={item.amount} quote={quote} />.</p>
+    {BigInt(treasury.obligations) > BigInt(0) && <p>Available after current commitments · <Money amount={available.toString()} quote={quote} />.</p>}
+    {amount > available && <p>Shortfall for this spend · <Money amount={(amount - available).toString()} quote={quote} />.</p>}
+    {pending > BigInt(0) && <p>
+      Pool withdrawal started · <Money amount={pending.toString()} quote={quote} />.
+      {covers?.ready ? " Enough has unlocked and can be returned to the treasury." : unlockDate ? ` Enough is expected to unlock around ${dateLabel(unlockDate)}.` : ""}
     </p>}
-    {payoutDate && (!deadline || payoutDate < deadline)
-      ? <p>Earliest estimated payout · {dateLabel(payoutDate)} if funds remain available and a payout is submitted.</p>
-      : <p className="text-muted">A payout date cannot be estimated from the current voting and funding state.</p>}
-    {deadline && <p className="text-muted">Estimated payout deadline · {dateLabel(deadline)}.</p>}
+    {confirming && pending === BigInt(0) && requiredWithdrawal > BigInt(0) && pool && <p className="text-warn">
+      The voting thresholds have been reached. The operations multisig can start the pool withdrawal now.
+    </p>}
+    {requiredWithdrawal > BigInt(0) && <p className="text-muted">
+      Additional pool withdrawal to cover this request and preserve the reserve · <Money amount={requiredWithdrawal.toString()} quote={quote} />.
+      {" "}Current commitments + this request + <Money amount={TREASURY_OPERATING_TARGET} quote={quote} /> reserve − liquid balance − funds already unlocking.
+    </p>}
+    {payoutDate && (!deadline || payoutDate < deadline) && <p>Earliest payout estimate · {dateLabel(payoutDate)} if funds remain available.</p>}
   </div>;
 }
 
@@ -129,9 +138,55 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
   const submitted = referendum.submittedAt ?? historicalTiming?.submittedAt;
   const deciding = referendum.decidingSince ?? historicalTiming?.decidingSince ?? null;
   const estimated = (block?: number | null) => block == null ? "Pending" : `#${block.toLocaleString()}${estimatedDate(clock, block) ? ` · ~${dateLabel(estimatedDate(clock, block))}` : ""}`;
+  const failed = results.filter((event) => event.kind !== "Executed");
+  const withdrawalEvents = events.filter((event) => ["Unbonded", "Withdrawn"].includes(event.kind));
+  const movedFromPool = withdrawalEvents.some((event) => event.kind === "Withdrawn");
   const next = nextReferendumStage(referendum, track, outlook);
-  const enactment = enactmentBlock(referendum, track, outlook.approvalBlock);
+  const enactment = enactmentBlock(referendum, track,
+    referendum.phase === "approved" ? referendum.decidedAt : outlook.approvalBlock);
+  const awaitingEnactment = referendum.phase === "approved" && results.length === 0;
+  const endedWithoutApproval = referendum.decidedAt !== null && referendum.phase !== "approved";
+  const outcomeLabels = { approved: "Approved", rejected: "Rejected", cancelled: "Cancelled", timedOut: "Timed out", killed: "Killed" };
+  const timeline: [string, number | null | undefined, boolean][] = [
+    ["Submitted", submitted, false],
+    ["Voting started", deciding, false],
+  ];
+  if (deciding !== null && track && referendum.decidedAt === null) {
+    timeline.push(["Voting ends (latest)", deciding + track.decisionPeriod, true]);
+    if (outlook.approvalBlock !== null) timeline.push([
+      referendum.confirmingUntil !== null ? "Confirmation ends" : "Approval estimate if votes hold", outlook.approvalBlock, true,
+    ]);
+  }
+  if (referendum.decidedAt !== null) timeline.push([
+    outcomeLabels[referendum.phase as keyof typeof outcomeLabels] ?? "Decision recorded", referendum.decidedAt, false,
+  ]);
+  if (deciding === null && next?.block != null) timeline.push([next.label, next.block, true]);
+  const execution = failed[0] ?? results[0];
+  if (execution) timeline.push([failed.length ? "Execution failed" : approved.length ? "Executed · spend created" : "Executed", execution.block, false]);
+  else if (enactment !== null) timeline.push(["Execution expected", enactment, true]);
+  for (const event of withdrawalEvents) timeline.push([
+    event.kind === "Unbonded" ? "Pool withdrawal started" : "Funds returned to the treasury", event.block, false,
+  ]);
+  if (!movedFromPool && treasury?.pool && withdrawalEvents.some((event) => event.kind === "Unbonded")) {
+    const unlocking = treasury.pool.unlocking[0];
+    const unlockDate = unlocking && estimatedEraDate(treasury.clock, unlocking.era, treasury.pool);
+    if (unlockDate && clock?.msPerBlock) {
+      timeline.push(["Pool funds unlock", clock.block + Math.round((unlockDate.getTime() - clock.timestamp) / clock.msPerBlock), !unlocking.ready]);
+    }
+  }
+  for (const spend of approved) {
+    timeline.push([`Payout deadline · spend #${spend.spendIndex}`, Number(spend.data[5]), true]);
+    const payment = latestSpendPayment(events, spend.spendIndex);
+    if (payment?.kind === "Paid") timeline.push([`Paid · spend #${spend.spendIndex}`, payment.block, false]);
+  }
+  const confirmationEvents = events.filter((event) => ["ConfirmStarted", "ConfirmAborted"].includes(event.kind));
+  const interrupted = referendum.phase === "deciding" && confirmationEvents[0]?.kind === "ConfirmAborted" ? confirmationEvents[0] : null;
+  for (const event of confirmationEvents) {
+    timeline.push([event.kind === "ConfirmStarted" ? "Confirmation started" : "Confirmation stopped", event.block, false]);
+  }
   return <>
+    {summary.spends.some((spend) => spend.validFrom !== null) && <p role="alert" className="panel border-nay p-4 text-nay">This spend sets a delayed payout date (valid_from). Treasury rules do not allow delayed payouts. Review the call before voting.</p>}
+    {interrupted && <p role="status" className="panel border-warn p-4 text-warn">Confirmation stopped on {dateLabel(new Date(interrupted.timestamp))} after a voting threshold was no longer met. Voting continues{deciding !== null && track && clock?.msPerBlock ? ` until ${dateLabel(estimatedDate(clock, deciding + track.decisionPeriod))}` : ""}.</p>}
     {mismatch && <p role="alert" className="panel border-nay p-4 text-nay">The application’s amount or beneficiary differs from the on-chain call. Review the call before voting.</p>}
     <section className="panel p-5 sm:p-6">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -158,11 +213,13 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
         <QuoteSource quote={quote} />
       </div>}
       <div className="mt-3 text-sm" aria-live="polite">
-        {results.some((event) => event.kind === "NestedFailure") ? <ul className="text-nay">
-          {results.filter((event) => event.kind === "NestedFailure").map((event) => <li key={`${event.block}:${event.ordinal}`}>Nested call failed · {event.data.join(" · ")}</li>)}
-        </ul> : results.some((event) => event.kind === "ExecutionFailed") ? <p className="text-nay">Enactment failed.</p>
-          : results.some((event) => event.kind === "Executed") ? <p className="inline-flex items-center gap-1.5 text-aye"><BadgeCheck size={16} aria-hidden /> Execution recorded on chain.</p>
-          : referendum.phase === "approved" ? <p className="text-muted">{history.isError ? "Execution history unavailable." : "Approved · execution result has not been verified."}</p> : null}
+        {failed.length > 0 ? <div className="text-nay">
+          <p>{failed.some((event) => event.kind === "NestedFailure") ? "A nested call failed." : "Execution failed."} {failed.some((event) => event.data.some((reason) => reason.includes("InsufficientPermission"))) && "The call did not have permission to make this spend."}</p>
+          {!!failed.flatMap((event) => event.data).length && <details><summary>Technical details</summary>{failed.flatMap((event) => event.data).join(" · ")}</details>}
+        </div> : results.some((event) => event.kind === "Executed") ? <p className="inline-flex items-center gap-1.5 text-aye"><BadgeCheck size={16} aria-hidden /> Execution recorded on chain.</p>
+          : referendum.phase === "approved" ? <p className="text-muted">{history.isError ? "Execution history unavailable."
+            : enactment !== null && clock && clock.block < enactment ? "Approved · awaiting enactment."
+            : "Approved · execution result has not been verified."}</p> : null}
       </div>
       {call && <details open={summary.complex || (summary.spends.length === 0 && summary.kind !== "Text proposal") ? true : undefined}
         className="group mt-3 border-t border-line pt-3">
@@ -179,20 +236,10 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
     <section className="panel p-5 sm:p-6">
       <h2 className="display mb-2 text-xl font-semibold">Timeline</h2>
       <dl className="divide-y divide-line">
-        {([
-          ["Submitted", submitted, false],
-          ["Decision started", deciding, false],
-          ...(deciding !== null && track && referendum.decidedAt === null ? [
-            ["Earliest decision end", deciding + track.confirmPeriod, true],
-            ["Scheduled decision deadline", deciding + track.decisionPeriod, true],
-          ] as const : []),
-          ...(referendum.decidedAt !== null ? [["Decision recorded", referendum.decidedAt, false]] as const : []),
-          ...(next && next.block !== outlook.approvalBlock && next.label !== "Scheduled decision deadline" ? [[next.label, next.block, true]] as const : []),
-          ...(outlook.approvalBlock !== null ? [[referendum.confirmingUntil !== null ? "Confirmation ends" : "Estimated approval", outlook.approvalBlock, true]] as const : []),
-          ...(enactment !== null ? [["Earliest estimated enactment", enactment, true]] as const : []),
-        ] as const).map(([label, block, forecast]) => {
+        {timeline.filter(([, block]) => block != null && Number.isFinite(block))
+          .sort((a, b) => (a[1] ?? 0) - (b[1] ?? 0)).map(([label, block, forecast]) => {
           const date = estimatedDate(clock, block);
-          return <div key={label} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 py-2.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto]">
+          return <div key={`${label}:${block}`} className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-2 gap-y-1 py-2.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)_auto]">
             <span aria-hidden className={`size-1.5 self-center rounded-full ${forecast ? "bg-accent-ink" : "bg-muted/55"}`} />
             <dt className={forecast ? "font-medium text-accent-ink" : "font-medium"}>{label}</dt>
             <dd className="col-start-2 text-xs text-muted tnum sm:col-start-3 sm:text-right">
@@ -201,43 +248,57 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           </div>;
         })}
       </dl>
-      {referendum.decidedAt === null && <p className="mt-2 text-xs text-muted">Confirmation may extend beyond the scheduled deadline. Dates are estimates based on recent block times.</p>}
+      {referendum.decidedAt === null && deciding !== null && <p className="mt-2 text-xs text-muted">Confirmation may extend beyond the scheduled deadline. Dates are estimates based on recent block times.</p>}
     </section>
     {(summary.spends.length > 0 || approved.length > 0) && <section id="payout" className="panel scroll-mt-20 p-5 sm:p-6">
       <h2 className="display mb-3 text-xl font-semibold">Funding and payout</h2>
-      {approved.length === 0 && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} />}
+      {approved.length === 0 && failed.length === 0 && !endedWithoutApproval && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} confirming={referendum.phase === "confirming"} />}
       {approved.length === 0 && <p className="mt-3 rounded-md border border-dashed border-line-strong p-3 text-sm text-muted">
-        {referendum.decidedAt === null ? "The treasury can pay only after the proposal passes and the spend is approved on chain."
+        {failed.length ? "The referendum passed, but execution failed. No spend was created and no payout is available. A new referendum is needed."
+          : referendum.phase === "killed" ? "Governance stopped the referendum and its deposits were taken. No payout is available."
+          : endedWithoutApproval ? "The referendum ended without approval. No payout is available."
+          : referendum.decidedAt === null ? "The treasury can pay only after the proposal passes and the spend is approved on chain."
+          : awaitingEnactment && !history.isError && enactment !== null && clock && clock.block < enactment ? "The payout window will appear after the spend is registered."
           : "No linked spend approval has been indexed."}
       </p>}
       {approved.map((event) => {
         const spend = treasury?.spends.find((item) => item.index === event.spendIndex);
-        const paid = events.find((item) => item.kind === "Paid" && item.spendIndex === event.spendIndex);
-        const voided = events.some((item) => item.kind === "AssetSpendVoided" && item.spendIndex === event.spendIndex);
+        const payment = latestSpendPayment(events, event.spendIndex);
+        const paid = payment?.kind === "Paid" ? payment : undefined;
+        const voided = payment?.kind === "AssetSpendVoided";
         const validFrom = Number(event.data[4]);
         const expires = Number(event.data[5]);
-        const state = voided ? "Voided" : paid || spend?.status === "attempted" ? "Paid"
-          : clock && clock.block >= expires ? "Expired"
-          : clock && clock.block < validFrom ? "Awaiting payout window"
-          : spend?.status === "unknown" ? "Payment state unavailable"
-          : spend && treasury ? BigInt(treasury.free) >= BigInt(spend.amount) ? "Ready for payout" : "Awaiting available funds"
-          : "Current status unavailable";
+        const state = payoutState({ spend, block: clock?.block, validFrom, expires, free: treasury?.free,
+          unlocking: treasury?.pool?.unlocking, paid: !!paid, voided });
+        const retry = events.find((item) => item.kind === "PaymentFailed" && item.spendIndex === event.spendIndex);
+        const unlock = treasury?.pool?.unlocking.find((item) => !item.ready);
+        const unlockDate = unlock && treasury?.pool ? estimatedEraDate(treasury.clock, unlock.era, treasury.pool) : null;
         return <article key={event.spendIndex} className="mt-3 border-t border-line pt-3 text-sm">
           <p>Spend #{event.spendIndex} · {state}</p>
           <p><Money amount={event.data[2]} quote={quote} /> · <ExplorerAccount address={event.data[3]} /></p>
-          <p className="text-xs text-muted">Payable from {estimated(validFrom)} · Expires {estimated(expires)}</p>
+          <p className="text-xs text-muted">Payable from {estimated(validFrom)} · Payout deadline {estimated(expires)}</p>
+          {state === "Waiting for funds from the pool" && <p>The treasury is waiting for funds from its staking pool.{unlockDate && ` The next withdrawal unlocks around ${dateLabel(unlockDate)}.`}</p>}
+          {state === "Funds unlocked · ready to return to treasury" && <p>The pool funds have unlocked. They need to be returned to the treasury before this spend can be paid.</p>}
+          {state === "Insufficient liquid funds" && <p>The treasury has {treasury && <Money amount={treasury.free} quote={quote} />} liquid. No pool withdrawal is recorded.</p>}
+          {state === "Ready for payout" && <p>Funds are available. The recipient can claim the payout before the deadline.</p>}
+          {state === "Payout failed · retry available" && <p>Check the payout attempt for details. A retry is available until {dateLabel(estimatedDate(clock, expires))}.</p>}
+          {state === "Expired · not paid" && <p>The payout deadline passed. A new referendum is needed to fund this request.</p>}
+          {paid && <p className="text-aye">Paid {retry ? "after retry " : ""}on {dateLabel(new Date(paid.timestamp))} · Block #{paid.block.toLocaleString()}</p>}
           {paid?.txHash && <a className="text-accent-ink underline" href={`https://vara.subscan.io/extrinsic/${paid.txHash}`} target="_blank" rel="noreferrer">Payout transaction</a>}
-          {!paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
+          {!voided && !paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
         </article>;
       })}
     </section>}
     {application}
     <section className="panel p-4 text-sm">
       <h2 className="label-serif mb-2">Votes in the last 48 hours</h2>
-      {recent.map((event) =>
-        <p key={`${event.block}:${event.ordinal}`}><ExplorerAccount address={event.data[0]} /> · {event.data[1]} · <Money amount={event.data[2]} quote={quote} /> · {dateLabel(new Date(event.timestamp))}</p>)}
+      {recent.map((event, index) =>
+        <p key={`${event.block}:${event.ordinal}`}><ExplorerAccount address={event.data[0]} /> · {event.data[1]} · <Money amount={event.data[2]} quote={quote} />
+          {event.data[3] && <> · {event.data[3]}×</>} · {dateLabel(new Date(event.timestamp))}
+          {recent.slice(0, index).some((newer) => sameAccount(newer.data[0], event.data[0])) && <span className="text-muted"> · Superseded</span>}
+        </p>)}
       {recent.length === 0 &&
-        <p className="text-muted">{history.isError ? "Vote activity unavailable." : history.isPending ? "Loading vote activity…" : "No votes in the indexed window."}</p>}
+        <p className="text-muted">{history.isError ? "Vote activity unavailable." : history.isPending ? "Loading vote activity…" : history.data?.trackingSince ? "No votes in the indexed window." : "Voting history has not been indexed yet."}</p>}
       {history.data?.trackingSince && <p className="text-xs text-muted">Indexing coverage starts at block #{history.data.trackingSince.toLocaleString()}.</p>}
     </section>
   </>;

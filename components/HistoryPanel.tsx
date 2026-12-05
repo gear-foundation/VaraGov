@@ -17,6 +17,7 @@ import { CONVICTIONS } from "@/lib/chain/voting";
 import type { DirectVote } from "@/lib/chain/direct-votes";
 import { PHASE_LABEL } from "@/components/referenda";
 import type { ReferendumOutlook } from "@/lib/chain/referendum-outlook";
+import type { ChainClock } from "@/lib/chain/chain-clock";
 import { VotingOutlook } from "@/components/VotingOutlook";
 
 export type VoteDto = DirectVote;
@@ -97,7 +98,7 @@ function ThresholdBar({
         )}
       </div>
       <div
-        className="relative h-2 overflow-visible rounded-[2px] bg-nay/25"
+        className={`relative h-2 overflow-visible rounded-[2px] ${value === 0 ? "bg-surface-2" : "bg-nay/25"}`}
         role="img"
         aria-label={`${label} ${detailedPercent(value, precision)}${threshold === null ? "" : `, required ${detailedPercent(threshold, precision)}`}`}
       >
@@ -123,6 +124,8 @@ export function TallyPanel({
   supportThreshold = null,
   live = false,
   outlook,
+  clock,
+  requiredSupportAmount,
   outcome,
   issuance,
   onVote,
@@ -134,6 +137,8 @@ export function TallyPanel({
   supportThreshold?: number | null;
   live?: boolean;
   outlook?: ReferendumOutlook;
+  clock?: ChainClock;
+  requiredSupportAmount?: string;
   outcome?: Phase;
   issuance?: BN | null;
   onVote?: () => void;
@@ -162,7 +167,10 @@ export function TallyPanel({
       </div>
 
       <div className="space-y-5 p-4">
-        {live && outlook && <VotingOutlook outlook={outlook} />}
+        {live && outlook && <VotingOutlook outlook={outlook} clock={clock} />}
+        {outcome === "rejected" && approval !== null && approvalThreshold !== null && approval < approvalThreshold && <p className="text-sm text-nay">
+          Rejected because approval was {detailedPercent(approval, 2)}. Required minimum: {detailedPercent(approvalThreshold, 2)}.
+        </p>}
         <div>
           <div className="mb-3 grid grid-cols-2 gap-4">
             <div>
@@ -210,6 +218,9 @@ export function TallyPanel({
               />
             </div>
           )}
+          {requiredSupportAmount && <p className="tnum mt-2 text-xs text-muted">
+            Support now: {formatVara(tally.support, { compact: false })} VARA. Needed now: {formatVara(requiredSupportAmount, { compact: false })} VARA.
+          </p>}
           {issuance && (
             <p className="tnum mt-2 text-[11px] text-muted">Active issuance {formatVara(issuance)} VARA</p>
           )}
@@ -371,7 +382,7 @@ export function VoteStatistics({
             <p className="text-[11px] text-muted">VARA before conviction</p>
           </div>
           <div className="stat-metric">
-            <p className="text-xs text-muted">Average conviction</p>
+            <p className="text-xs text-muted">Average conviction per account</p>
             <p className="display tnum mt-1 text-2xl font-semibold">{convictionLabel(votes)}</p>
             <p className="text-[11px] text-muted">standard votes</p>
           </div>
@@ -393,10 +404,10 @@ export function VoteStatistics({
             <span className="bg-abstain" style={{ width: `${abstainWidth}%` }} />
           </div>
           <div className="mt-3 grid grid-cols-2 gap-x-5 gap-y-2 text-xs sm:grid-cols-4">
-            <span className="tnum text-aye">Aye {formatVara(aye.toString())}<small className="mt-0.5 block text-[11px] text-muted">{sideCounts.aye} accounts</small></span>
-            <span className="tnum text-nay">Nay {formatVara(nay.toString())}<small className="mt-0.5 block text-[11px] text-muted">{sideCounts.nay} accounts</small></span>
-            <span className="tnum text-muted">Abstain {formatVara(abstain.toString())}<small className="mt-0.5 block text-[11px]">{sideCounts.abstain} accounts</small></span>
-            <span className="tnum text-muted">Split votes<small className="mt-0.5 block text-[11px]">{sideCounts.split} accounts</small></span>
+            <span className="tnum text-aye">Aye {formatVara(aye.toString())}<small className="mt-0.5 block text-[11px] text-muted">{sideCounts.aye} {sideCounts.aye === 1 ? "account" : "accounts"}</small></span>
+            <span className="tnum text-nay">Nay {formatVara(nay.toString())}<small className="mt-0.5 block text-[11px] text-muted">{sideCounts.nay} {sideCounts.nay === 1 ? "account" : "accounts"}</small></span>
+            <span className="tnum text-muted">Abstain {formatVara(abstain.toString())}<small className="mt-0.5 block text-[11px]">{sideCounts.abstain} {sideCounts.abstain === 1 ? "account" : "accounts"}</small></span>
+            <span className="tnum text-muted">Split votes<small className="mt-0.5 block text-[11px]">{sideCounts.split} {sideCounts.split === 1 ? "account" : "accounts"}</small></span>
           </div>
         </div>
 

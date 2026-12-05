@@ -15,8 +15,10 @@ function configuredJson(value?: string): unknown {
 
 function infrastructurePlan() {
   const value = configuredJson(process.env.VARA_TREASURY_INFRASTRUCTURE) as { usd?: unknown; due?: unknown } | null;
-  return value && typeof value.usd === "number" && Number.isFinite(value.usd) && value.usd > 0 &&
-    typeof value.due === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value.due) ? { usd: value.usd, due: value.due } : null;
+  if (!value || typeof value.usd !== "number" || !Number.isFinite(value.usd) || value.usd <= 0 ||
+    typeof value.due !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value.due)) return null;
+  const date = new Date(value.due);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value.due ? { usd: value.usd, due: value.due } : null;
 }
 
 function multisigConfig() {
@@ -131,6 +133,7 @@ export async function treasurySnapshot() {
     address: TREASURY_ADDRESS, clock, specVersion, limits, spends, free: liquid.toString(),
     obligations: obligations.toString(), remaining: (liquid - obligations).toString(),
     support: Object.fromEntries(tracks.map((track) => [track.name, requiredSupport(track, issuance)])),
+    trackTiming: Object.fromEntries(tracks.map(({ name, decisionPeriod, maxDeciding }) => [name, { decisionPeriod, maxDeciding }])),
     payoutPeriod: Number(at.consts.treasury.payoutPeriod.toString()),
     infrastructure: infrastructurePlan(),
     multisig: multisigConfig(),
