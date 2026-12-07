@@ -195,7 +195,7 @@ export default function ReferendumPage({
   const support =
     ref.tally && issuance ? supportFraction(ref.tally.support, issuance) : null;
   const outlook = referendumOutlook(ref);
-  const events = treasuryHistory.data?.events ?? [];
+  const events = treasuryHistory.data?.events.filter((event) => !treasury || event.block <= treasury.clock.block) ?? [];
   const failure = events.some((event) => event.kind === "ExecutionFailed" || event.kind === "NestedFailure");
   const approvedSpends = events.filter((event) => event.kind === "AssetSpendApproved");
   const paid = approvedSpends.length > 0 && approvedSpends.every((spend) => latestSpendPayment(events, spend.spendIndex)?.kind === "Paid");

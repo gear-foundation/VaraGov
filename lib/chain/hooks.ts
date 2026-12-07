@@ -15,7 +15,7 @@ import { tokenSnapshot } from "./token-snapshot";
 export function useTracksQuery() {
   const { api } = useApi();
   return useQuery({
-    queryKey: ["tracks"],
+    queryKey: ["tracks", api?.runtimeVersion.specVersion.toNumber()],
     queryFn: () => getTracks(api!),
     enabled: !!api,
     staleTime: Infinity,

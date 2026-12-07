@@ -9,6 +9,7 @@ import { useWallet } from "@/lib/chain/wallet";
 import { isTxPending, TX_LABEL, useSendTx } from "@/lib/chain/tx";
 import { sameAccount } from "@/lib/chain/address";
 import { canClaim, latestSpendPayment, payoutState, type TreasurySpend } from "@/lib/chain/treasury-spend";
+import { payoutShortfall } from "@/lib/chain/treasury-budget";
 import { parseVaraAmount } from "@/lib/chain/amount";
 import { useTreasury, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
 import { enactmentBlock, nextReferendumStage } from "@/lib/chain/referendum-timing";
@@ -29,7 +30,7 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
   const queries = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  if (!sameAccount(account?.address, spend.beneficiary) || !canClaim(spend, snapshot.clock.block) || BigInt(snapshot.free) < BigInt(spend.amount)) return null;
+  if (!sameAccount(account?.address, spend.beneficiary) || !canClaim(spend, snapshot.clock.block) || payoutShortfall(snapshot.budget, spend.amount) !== BigInt(0)) return null;
   return <div className="mt-2">
     <button type="button" className="btn btn-primary" disabled={!connected || !api || isTxPending(status) || status.state === "finalized"}
       onClick={async () => {
@@ -42,7 +43,7 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
           const latest: TreasurySnapshot = await response.json();
           const match = latest.spends.find((item) => item.index === spend.index);
           if (!match || !canClaim(match, latest.clock.block) || match.amount !== spend.amount ||
-              !sameAccount(match.beneficiary, account?.address) || BigInt(latest.free) < BigInt(match.amount)) {
+              !sameAccount(match.beneficiary, account?.address) || payoutShortfall(latest.budget, match.amount) !== BigInt(0)) {
             setError("The spend is no longer ready for payout. The treasury state was refreshed.");
             return;
           }
@@ -64,13 +65,14 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
 function Funding({ item, treasury, quote, expectedEnactment, confirming }: {
   item: ProposedSpend; treasury: TreasurySnapshot; quote?: Quote; expectedEnactment: number | null; confirming: boolean;
 }) {
+  const { policy, liquid, headroom, protectedReserve } = treasury.budget;
+  if (headroom === null) return <p className="mt-2 text-sm text-muted">The finalized snapshot has no initialized commitment counter. A funding estimate is unavailable.</p>;
   const amount = BigInt(item.amount);
-  const free = BigInt(treasury.free);
-  const committed = BigInt(treasury.remaining);
-  const available = committed > BigInt(0) ? committed : BigInt(0);
+  const balance = BigInt(headroom);
+  const gap = amount - balance;
   const pool = treasury.pool;
-  let running = available;
-  const unlocking = pool?.unlocking.filter((entry) => entry.amount !== null).sort((a, b) => a.era - b.era) ?? [];
+  let running = balance;
+  const unlocking = gap > BigInt(0) ? pool?.unlocking.filter((entry) => entry.amount !== null).sort((a, b) => a.era - b.era) ?? [] : [];
   let covers: (typeof unlocking)[number] | undefined;
   for (const entry of unlocking) {
     running += BigInt(entry.amount!);
@@ -80,28 +82,38 @@ function Funding({ item, treasury, quote, expectedEnactment, confirming }: {
   const enactmentDate = estimatedDate(treasury.clock, expectedStart);
   const unlockDate = covers && pool ? covers.ready ? new Date(treasury.clock.timestamp)
     : estimatedEraDate(treasury.clock, covers.era, pool) : null;
-  const payoutDate = enactmentDate && (amount <= available || unlockDate)
+  const approvalDate = policy === "active" && gap > BigInt(0) ? estimatedDate(treasury.clock, expectedEnactment) : null;
+  const fundsInTime = gap <= BigInt(0) || (unlockDate && (policy !== "active" || (approvalDate && unlockDate <= approvalDate)));
+  const payoutDate = enactmentDate && fundsInTime
     ? new Date(Math.max(enactmentDate.getTime(), unlockDate?.getTime() ?? 0)) : null;
   const deadline = expectedStart === null ? null : estimatedDate(treasury.clock, expectedStart + treasury.payoutPeriod);
-  const pending = unlocking.reduce((sum, entry) => sum + BigInt(entry.amount ?? 0), BigInt(0));
-  const reserve = BigInt(TREASURY_OPERATING_TARGET);
-  const requiredWithdrawal = BigInt(treasury.obligations) + amount + reserve - free - pending;
+  const pending = (pool?.unlocking ?? []).reduce((sum, entry) => sum + BigInt(entry.amount ?? 0), BigInt(0));
+  const operatingTarget = BigInt(TREASURY_OPERATING_TARGET);
+  const enforcedReserve = BigInt(protectedReserve ?? 0);
+  const planningBuffer = operatingTarget > enforcedReserve ? operatingTarget - enforcedReserve : BigInt(0);
+  const requiredWithdrawal = gap + planningBuffer - pending;
   return <div className="mt-2 space-y-1 text-sm">
-    <p>The treasury has <Money amount={free.toString()} quote={quote} /> liquid. This proposal requests <Money amount={item.amount} quote={quote} />.</p>
-    {BigInt(treasury.obligations) > BigInt(0) && <p>Available after current commitments · <Money amount={available.toString()} quote={quote} />.</p>}
-    {amount > available && <p>Shortfall for this spend · <Money amount={(amount - available).toString()} quote={quote} />.</p>}
-    {pending > BigInt(0) && <p>
-      Pool withdrawal started · <Money amount={pending.toString()} quote={quote} />.
-      {covers?.ready ? " Enough has unlocked and can be returned to the treasury." : unlockDate ? ` Enough is expected to unlock around ${dateLabel(unlockDate)}.` : ""}
+    <p>Current finalized liquid balance · <Money amount={liquid} quote={quote} exact />.
+      {policy === "unsupported" ? " Legacy commitments are estimated." : policy === "inactive" ? " Settlement policy is not active." : " Existing commitments and the protected reserve are included in the funding check."}
+    </p>
+    {gap > BigInt(0) && <p className="text-muted">
+      {policy === "active" ? "Additional liquidity needed for approval at this snapshot · " : "Estimated additional funding needed · "}<Money amount={gap.toString()} quote={quote} exact />.
+      {covers && pool ? covers.ready ? " Pool funds are withdrawable but not yet liquid."
+        : ` Pool funds may be withdrawable around ${dateLabel(unlockDate)}.`
+        : " No sufficient pool withdrawal is known."}
     </p>}
+    {pending > BigInt(0) && <p>Pool withdrawal started · <Money amount={pending.toString()} quote={quote} />.</p>}
     {confirming && pending === BigInt(0) && requiredWithdrawal > BigInt(0) && pool && <p className="text-warn">
       The voting thresholds have been reached. The operations multisig can start the pool withdrawal now.
     </p>}
     {requiredWithdrawal > BigInt(0) && <p className="text-muted">
-      Additional pool withdrawal to cover this request and preserve the reserve · <Money amount={requiredWithdrawal.toString()} quote={quote} />.
-      {" "}Current commitments + this request + <Money amount={TREASURY_OPERATING_TARGET} quote={quote} /> reserve − liquid balance − funds already unlocking.
+      Additional pool withdrawal to cover this request and retain the {planningBuffer > BigInt(0) ? "operating target" : "protected reserve"} · <Money amount={requiredWithdrawal.toString()} quote={quote} />.
+      {planningBuffer > BigInt(0) && <> The operating target of <Money amount={TREASURY_OPERATING_TARGET} quote={quote} /> is a planning figure, not a spending limit.</>}
     </p>}
-    {payoutDate && (!deadline || payoutDate < deadline) && <p>Earliest payout estimate · {dateLabel(payoutDate)} if funds remain available.</p>}
+    {payoutDate && (!deadline || payoutDate < deadline)
+      ? <p>Earliest projected payout · {dateLabel(payoutDate)} if funds are liquid in time, the spend is approved and a payout is submitted. This is not an approval or payout guarantee.</p>
+      : <p className="text-muted">A payout date cannot be estimated from the current voting and funding state.</p>}
+    {deadline && <p className="text-muted">Estimated payout deadline · {dateLabel(deadline)}.</p>}
   </div>;
 }
 
@@ -116,7 +128,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
   const history = useTreasuryHistory(referendum.index);
   const quote = freshQuote(useVaraPrice());
   const clock = treasury?.clock;
-  const events = history.data?.events ?? [];
+  const events = history.data?.events.filter((event) => !clock || event.block <= clock.block) ?? [];
   const recent = clock ? events.filter((event) => event.kind === "VoteCast" && clock.timestamp - Date.parse(event.timestamp) <= 172_800_000) : [];
   const results = events.filter((event) => ["NestedFailure", "ExecutionFailed", "Executed"].includes(event.kind));
   const approved = events.filter((event) => event.kind === "AssetSpendApproved");
@@ -252,7 +264,10 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
     </section>
     {(summary.spends.length > 0 || approved.length > 0) && <section id="payout" className="panel scroll-mt-20 p-5 sm:p-6">
       <h2 className="display mb-3 text-xl font-semibold">Funding and payout</h2>
-      {approved.length === 0 && failed.length === 0 && !endedWithoutApproval && soleSpend && treasury && <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} confirming={referendum.phase === "confirming"} />}
+      {approved.length === 0 && failed.length === 0 &&
+        (referendum.decidedAt === null || (awaitingEnactment && clock && enactment !== null && clock.block < enactment)) &&
+        soleSpend && !soleSpend.legacy && !summary.complex && !summary.incomplete && !summary.blockedTreasuryCall && treasury &&
+        <Funding item={soleSpend} treasury={treasury} quote={quote} expectedEnactment={enactment} confirming={referendum.phase === "confirming"} />}
       {approved.length === 0 && <p className="mt-3 rounded-md border border-dashed border-line-strong p-3 text-sm text-muted">
         {failed.length ? "The referendum passed, but execution failed. No spend was created and no payout is available. A new referendum is needed."
           : referendum.phase === "killed" ? "Governance stopped the referendum and its deposits were taken. No payout is available."
@@ -268,18 +283,19 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
         const voided = payment?.kind === "AssetSpendVoided";
         const validFrom = Number(event.data[4]);
         const expires = Number(event.data[5]);
-        const state = payoutState({ spend, block: clock?.block, validFrom, expires, free: treasury?.free,
+        const state = payoutState({ spend, block: clock?.block, validFrom, expires, budget: treasury?.budget,
           unlocking: treasury?.pool?.unlocking, paid: !!paid, voided });
         const retry = events.find((item) => item.kind === "PaymentFailed" && item.spendIndex === event.spendIndex);
         const unlock = treasury?.pool?.unlocking.find((item) => !item.ready);
         const unlockDate = unlock && treasury?.pool ? estimatedEraDate(treasury.clock, unlock.era, treasury.pool) : null;
         return <article key={event.spendIndex} className="mt-3 border-t border-line pt-3 text-sm">
           <p>Spend #{event.spendIndex} · {state}</p>
-          <p><Money amount={event.data[2]} quote={quote} /> · <ExplorerAccount address={event.data[3]} /></p>
+          <p><Money amount={event.data[2]} quote={quote} exact /> · <ExplorerAccount address={event.data[3]} /></p>
           <p className="text-xs text-muted">Payable from {estimated(validFrom)} · Payout deadline {estimated(expires)}</p>
           {state === "Waiting for funds from the pool" && <p>The treasury is waiting for funds from its staking pool.{unlockDate && ` The next withdrawal unlocks around ${dateLabel(unlockDate)}.`}</p>}
           {state === "Funds unlocked · ready to return to treasury" && <p>The pool funds have unlocked. They need to be returned to the treasury before this spend can be paid.</p>}
-          {state === "Insufficient liquid funds" && <p>The treasury has {treasury && <Money amount={treasury.free} quote={quote} />} liquid. No pool withdrawal is recorded.</p>}
+          {state === "Insufficient liquid funds" && <p>The treasury has {treasury && <Money amount={treasury.budget.liquid} quote={quote} exact />} liquid.</p>}
+          {state === "Settlement shortfall" && <p>The finalized balance does not cover commitments and the protected reserve.</p>}
           {state === "Ready for payout" && <p>Funds are available. The recipient can claim the payout before the deadline.</p>}
           {state === "Payout failed · retry available" && <p>Check the payout attempt for details. A retry is available until {dateLabel(estimatedDate(clock, expires))}.</p>}
           {state === "Expired · not paid" && <p>The payout deadline passed. A new referendum is needed to fund this request.</p>}

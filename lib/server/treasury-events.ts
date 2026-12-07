@@ -71,7 +71,7 @@ export async function recordTreasuryBlock(api: ApiPromise, at: any, hash: string
   const matchingNominations = nominations.size && poolId !== null
     ? [...nominations.entries()].filter(([, ids]) => ids.has(poolId)) : [];
   if (matchingNominations.length === 1) {
-    const account = poolBondedAccount(at.consts.nominationPools.palletId.toHex(), at.registry.createType("u32", poolId).toHex());
+    const account = poolBondedAccount(at.consts.nominationPools.palletId.toHex(), Number(poolId));
     const before = await api.at(await api.rpc.chain.getBlockHash(block - 1));
     const [old, latest] = await Promise.all([before.query.staking.nominators(account), at.query.staking.nominators(account)]);
     if (latest.isSome && (old.isNone || !latest.unwrap().targets.eq(old.unwrap().targets))) {

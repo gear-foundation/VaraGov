@@ -24,9 +24,12 @@ export function freshQuote(quote: Quote | undefined) {
 export function amountUsd(amount: string, quote: Quote) {
   return new BigNumber(amount).shiftedBy(-DECIMALS).times(quote.usd);
 }
-export function Money({ amount, quote }: { amount: string; quote?: Quote }) {
+function formatTreasuryVara(amount: string, exact?: boolean) {
+  return exact ? new BigNumber(amount).shiftedBy(-DECIMALS).toFormat() : formatVara(amount, { compact: false });
+}
+export function Money({ amount, quote, exact }: { amount: string; quote?: Quote; exact?: boolean }) {
   return <span className="tnum" title={quote ? `CoinGecko · 1 VARA = $${quote.usd} · ${new Date(quote.updatedAt).toLocaleString()}` : undefined}>
-    {formatVara(amount, { compact: false })} VARA{quote && ` (≈ $${amountUsd(amount, quote).toFormat(2)})`}
+    {formatTreasuryVara(amount, exact)} VARA{quote && ` (≈ $${amountUsd(amount, quote).toFormat(2)})`}
   </span>;
 }
 export function QuoteSource({ quote }: { quote?: Quote }) {
@@ -38,9 +41,9 @@ export function ExplorerAccount({ address }: { address: string }) {
   return <a className="text-accent-ink underline decoration-accent/40 underline-offset-2" href={`https://vara.subscan.io/account/${encodeURIComponent(address)}`} target="_blank" rel="noreferrer"><IdentityName address={address} /></a>;
 }
 
-export function LedgerAmount({ amount, quote, className = "" }: { amount: string; quote?: Quote; className?: string }) {
+export function LedgerAmount({ amount, quote, exact, className = "" }: { amount: string; quote?: Quote; exact?: boolean; className?: string }) {
   return <span className={`block min-w-0 tnum ${className}`}>
-    <span className="block text-ink"><span className="display font-semibold">{formatVara(amount, { compact: false })}</span>{" "}
+    <span className="block wrap-anywhere text-ink"><span className="display font-semibold">{formatTreasuryVara(amount, exact)}</span>{" "}
       <span className="text-[0.64em] font-semibold tracking-wide text-muted">VARA</span></span>
     {quote && <span className="mt-0.5 block text-xs font-normal text-muted">≈ ${amountUsd(amount, quote).toFormat(2)}</span>}
   </span>;
