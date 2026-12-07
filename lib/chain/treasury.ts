@@ -25,15 +25,25 @@ export const TREASURY_OPERATING_TARGET = "100000000000000000";
 
 export const SPEND_TRACK_NAMES = ["small_tipper", "big_tipper", "small_spender", "medium_spender", "big_spender", "treasurer"];
 
-// SpendOrigin caps are runtime code in Vara. Supply the reviewed table for the
-// exact deployed specVersion when the runtime does not expose a limit constant.
-export function spendLimits(version: number, configured: unknown): Record<string, string> | null {
-  if (!configured || typeof configured !== "object") return null;
-  const config = configured as { specVersion?: unknown; limits?: Record<string, unknown> };
-  if (config.specVersion !== version || !config.limits) return null;
-  const entries = SPEND_TRACK_NAMES.map((name) => [name, config.limits?.[name]] as const);
-  if (entries.some(([, cap]) => typeof cap !== "string" || !/^[1-9]\d{0,25}$/.test(cap))) return null;
-  return Object.fromEntries(entries.map(([name, cap]) => [name, new BigNumber(cap as string).shiftedBy(DECIMALS).toFixed()]));
+// Vara's per-origin caps are defined in runtime code, not metadata constants.
+const BUNDLED_SPEND_LIMITS: Partial<Record<number, Record<string, string>>> = {
+  20101: {
+    small_tipper: "1000", big_tipper: "5000", small_spender: "50000",
+    medium_spender: "500000", big_spender: "5000000", treasurer: "50000000",
+  },
+  20200: {
+    small_tipper: "1000", big_tipper: "5000", small_spender: "500000",
+    medium_spender: "10000000", big_spender: "50000000", treasurer: "100000000",
+  },
+};
+
+export function spendLimits(version: number, configured?: unknown): Record<string, string> | null {
+  const config = configured as { specVersion?: unknown; limits?: Record<string, unknown> } | null | undefined;
+  const override = config?.specVersion === version ? config.limits : undefined;
+  const limits = override && SPEND_TRACK_NAMES.every((name) => typeof override[name] === "string" && /^[1-9]\d{0,25}$/.test(override[name]))
+    ? override : BUNDLED_SPEND_LIMITS[version];
+  if (!limits) return null;
+  return Object.fromEntries(SPEND_TRACK_NAMES.map((name) => [name, new BigNumber(limits[name] as string).shiftedBy(DECIMALS).toFixed()]));
 }
 
 export function selectSpendTrack(tracks: TrackInfo[], limits: Record<string, string>, amount: BN) {

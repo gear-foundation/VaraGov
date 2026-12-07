@@ -120,7 +120,10 @@ export default function TreasuryPage() {
   if (!treasury) return <div className="skeleton h-64" aria-busy="true" />;
 
   const { clock, pool, spends, multisig } = treasury;
-  const events = history.data?.events ?? [];
+  const { policy, headroom, commitments, liquid, protectedReserve } = treasury.budget;
+  const shortfall = headroom !== null && BigInt(headroom) < BigInt(0);
+  const estimated = policy === "unsupported";
+  const events = history.data?.events.filter((event) => event.block <= clock.block) ?? [];
   const approval = (index: number) => events.find((event) => event.kind === "AssetSpendApproved" && event.spendIndex === index);
   const lifecycle = (index: number) => latestSpendPayment(events, index);
   const rewards = history.data?.rewards;
@@ -143,12 +146,11 @@ export default function TreasuryPage() {
   const openSpends = visibleSpends.filter((spend) => !isHistory(spend));
   const pastSpends = visibleSpends.filter(isHistory);
   const unlocking = pool?.unlocking;
-  const unlockingTotal = unlocking?.some((item) => item.amount === null)
+  const unlockingTotal = treasury.poolUnavailable || unlocking?.some((item) => item.amount === null)
     ? null : (unlocking ?? []).reduce((total, item) => total + BigInt(item.amount ?? 0), BigInt(0));
-  const treasuryTotal = !treasury.poolUnavailable && unlockingTotal !== null
+  const treasuryTotal = unlockingTotal !== null
     ? (BigInt(treasury.free) + BigInt(pool?.balance ?? 0) + unlockingTotal).toString() : undefined;
-  const shortfall = BigInt(treasury.remaining) < BigInt(0);
-  const operatingTarget = BigInt(TREASURY_OPERATING_TARGET);
+  const belowOperatingTarget = BigInt(liquid) < BigInt(TREASURY_OPERATING_TARGET);
 
   return <div className="space-y-6 anim-rise">
     <header className="rule-double relative isolate overflow-hidden pb-6">
@@ -172,25 +174,35 @@ export default function TreasuryPage() {
     <section aria-label="Treasury balances" className="panel overflow-hidden">
       <div className="grid lg:grid-cols-[1.15fr_1fr]">
         <div className="min-w-0 border-b border-line bg-accent-soft/40 p-5 sm:p-6 lg:border-r lg:border-b-0">
-          <p className={shortfall ? "label-serif text-warn" : "label-serif"}>{shortfall ? "Shortfall after commitments" : "Available after commitments"}</p>
-          <LedgerAmount amount={shortfall ? (-BigInt(treasury.remaining)).toString() : treasury.remaining} quote={quote} className="my-3 text-3xl leading-tight sm:text-4xl" />
-          <p className={shortfall ? "max-w-sm text-sm text-warn" : "max-w-sm text-sm text-muted"}>
-            {shortfall ? (unlocking?.length ? "A pool withdrawal is in progress. See Staking for availability." : "No pool withdrawal is recorded.")
-              : "Liquid funds less approved spending commitments."}
+          <p className={shortfall ? "label-serif text-warn" : "label-serif"}>{headroom === null ? "Budget not available"
+            : shortfall ? estimated ? "Estimated shortfall" : "Treasury shortfall"
+            : policy === "active" ? "Available after commitments and reserve"
+            : estimated ? "Estimated balance after commitments" : "Balance after commitments"}</p>
+          {headroom !== null && <LedgerAmount amount={shortfall ? headroom.slice(1) : headroom} quote={quote} exact className="my-3 text-3xl leading-tight sm:text-4xl" />}
+          <p className="max-w-sm text-sm text-muted">
+            {policy === "active" ? "Settlement policy active. Approved commitments include expired spends until cleared on chain."
+              : estimated ? "Settlement policy unsupported at this block. Commitments are a legacy estimate from open spend records, not an on-chain budget."
+              : "Settlement policy inactive. No reserve is enforced."}
+            {commitments === null && " The on-chain commitment counter is not initialized."}
           </p>
+          {shortfall && <p className="mt-2 max-w-sm text-sm text-warn">
+            {unlocking?.length ? "A pool withdrawal is in progress. See Staking for availability."
+              : treasury.poolUnavailable ? "Pool withdrawal data is unavailable." : "No pool withdrawal is recorded."}
+          </p>}
         </div>
         <dl className="divide-y divide-line px-5 sm:px-6">
-          {[
-            ["Liquid balance", treasury.free],
-            ["Approved commitments", treasury.obligations],
-            ["Staked in pool", pool?.balance],
-            ["Unlocking from pool", unlockingTotal?.toString()],
-            ["Total treasury funds", treasuryTotal],
-          ].map(([label, amount]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3">
+          {([
+            ["Liquid balance", liquid, null],
+            [estimated ? "Estimated commitments" : "On-chain commitments", commitments, "Not initialized"],
+            ["Protected settlement reserve", protectedReserve, estimated ? "Unsupported" : "Inactive"],
+            ["Staked in pool", pool?.balance, treasury.poolUnavailable ? "Unavailable" : "No pool"],
+            ["Unlocking from pool", unlockingTotal?.toString(), "Unavailable"],
+            ["Total treasury funds", treasuryTotal, "Unavailable"],
+          ] as const).map(([label, amount, missing], index) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-3">
             <dt className="text-sm text-muted">{label}</dt>
-            <dd className="text-right text-lg">{amount === undefined
-              ? <span className="text-sm text-muted">{label === "Staked in pool" && !treasury.poolUnavailable ? "No pool" : "Unavailable"}</span>
-              : <LedgerAmount amount={amount} quote={quote} />}
+            <dd className="min-w-0 text-right text-lg">{amount == null
+              ? <span className="text-sm text-muted">{missing}</span>
+              : <LedgerAmount amount={amount} quote={quote} exact={index < 3} />}
               {label === "Unlocking from pool" && pool && pool.unlocking.length > 0 && <p className="text-xs text-muted">
                 {pool.unlocking.some((item) => item.ready) ? "Funds ready to return" : `Next unlock around ${dateLabel(estimatedEraDate(clock, Math.min(...pool.unlocking.map((item) => item.era)), pool))}`}
               </p>}
@@ -200,9 +212,16 @@ export default function TreasuryPage() {
       </div>
       <footer className="flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-line px-5 py-3 sm:px-6">
         <QuoteSource quote={quote} />
-        <p className={BigInt(treasury.free) < operatingTarget ? "text-xs text-warn" : "text-xs text-muted"}>
-          Operating reserve target · 100,000 VARA{BigInt(treasury.free) < operatingTarget ? " · Liquid balance below target" : ""}
+        <p className={belowOperatingTarget ? "text-xs text-warn" : "text-xs text-muted"}>
+          Operating target (planning only) · <Money amount={TREASURY_OPERATING_TARGET} />{belowOperatingTarget ? " · Liquid balance below target" : ""}
         </p>
+        {clock.hash && <p className="basis-full text-xs text-muted">
+          <a className="text-accent-ink underline underline-offset-2" href={`https://vara.subscan.io/block/${clock.hash}`} target="_blank" rel="noreferrer">Verify finalized snapshot in Subscan</a>
+          {" · "}<time dateTime={new Date(clock.timestamp).toISOString()}>{new Date(clock.timestamp).toLocaleString("en-GB", {
+            dateStyle: "medium", timeStyle: "long", timeZone: "UTC",
+          })}</time>
+          {" · Runtime spec "}{treasury.specVersion}
+        </p>}
       </footer>
     </section>
     <nav aria-label="Treasury sections" role="tablist" className="panel sticky top-14 z-[calc(var(--z-sticky)-1)] grid grid-cols-3 gap-1 p-1.5 sm:flex sm:flex-wrap">
@@ -236,12 +255,12 @@ export default function TreasuryPage() {
         const approved = approval(spend.index);
         const payment = lifecycle(spend.index);
         const status = payoutState({ spend, block: clock.block, validFrom: spend.validFrom, expires: spend.expireAt,
-          free: treasury.free, unlocking, paid: payment?.kind === "Paid", voided: payment?.kind === "AssetSpendVoided" });
+          budget: treasury.budget, unlocking, paid: payment?.kind === "Paid", voided: payment?.kind === "AssetSpendVoided" });
         const tone = status === "Paid" || status === "Ready for payout" ? "text-aye"
           : status === "Voided" || status === "Expired · not paid" ? "text-nay" : "text-warn";
         return <li key={spend.index} className="grid gap-3 py-4 text-sm sm:grid-cols-[1fr_auto]">
           <div className="space-y-1">
-            <LedgerAmount amount={spend.amount} quote={quote} className="text-xl" />
+            <LedgerAmount amount={spend.amount} quote={quote} exact className="text-xl" />
             <p>To <ExplorerAccount address={spend.beneficiary} /></p>
             <p className="text-xs text-muted">Spend #{spend.index}{approved?.refIndex != null && <> · <Link className="text-accent-ink underline" href={`/referenda/${approved.refIndex}`}>Referendum #{approved.refIndex}</Link></>}{approved?.refIndex == null && <span className="text-nay"> · No linked referendum</span>}</p>
           </div>
@@ -387,7 +406,7 @@ export default function TreasuryPage() {
           const amount = event.kind === "Paid" && event.spendIndex !== null ? approval(event.spendIndex)?.data[2]
             : event.kind === "PaidOut" ? event.data[2] : undefined;
           return <li key={`${event.block}:${event.ordinal}`} className="py-2 text-sm">
-            {event.kind === "Paid" ? `Payout · spend #${event.spendIndex}` : "Staking rewards claimed"}
+            {event.kind === "Paid" ? `${event.spendIndex !== null && lifecycle(event.spendIndex) === event ? "Payout" : "Payout attempt"} · spend #${event.spendIndex}` : "Staking rewards claimed"}
             {amount && <> · <Money amount={amount} quote={quote} /></>}
             {" · "}{dateLabel(new Date(event.timestamp))} <TxLink hash={event.txHash} />
           </li>;

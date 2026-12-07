@@ -1,3 +1,5 @@
+import { payoutLiquidity, type TreasuryBudget } from "./treasury-budget";
+
 export type TreasurySpend = {
   index: number;
   amount: string;
@@ -27,21 +29,28 @@ export function latestSpendPayment<T extends { kind: string; spendIndex: number 
 }
 
 export function payoutState({
-  spend, block, validFrom, expires, free, unlocking, paid, voided,
+  spend, block, validFrom, expires, budget, unlocking, paid, voided,
 }: {
-  spend?: TreasurySpend; block?: number; validFrom: number; expires: number; free?: string;
+  spend?: TreasurySpend; block?: number; validFrom: number; expires: number; budget?: TreasuryBudget;
   unlocking?: readonly { amount: string | null; ready: boolean }[]; paid?: boolean; voided?: boolean;
 }) {
   if (voided) return "Voided";
   if (paid || spend?.status === "attempted") return "Paid";
   if (block !== undefined && block >= expires) return "Expired · not paid";
   if (block !== undefined && block < validFrom) return "Awaiting payout window";
-  if (!spend || free === undefined) return "Current status unavailable";
+  if (!spend || !budget) return "Current status unavailable";
   if (spend.status === "unknown") return "Payment state unavailable";
-  if (BigInt(free) >= BigInt(spend.amount)) {
+  const funding = payoutLiquidity(budget, spend.amount);
+  if (funding === "unavailable") return "Settlement coverage unavailable";
+  if (funding === "covered") {
     return spend.status === "failed" ? "Payout failed · retry available" : "Ready for payout";
   }
-  const pending = (unlocking ?? []).filter((item) => item.amount !== null && BigInt(item.amount) > BigInt(0));
-  if (pending.some((item) => item.ready)) return "Funds unlocked · ready to return to treasury";
-  return pending.length ? "Waiting for funds from the pool" : "Insufficient liquid funds";
+  let pending = false;
+  for (const item of unlocking ?? []) {
+    if (item.amount === null || BigInt(item.amount) <= BigInt(0)) continue;
+    if (item.ready) return "Funds unlocked · ready to return to treasury";
+    pending = true;
+  }
+  if (pending) return "Waiting for funds from the pool";
+  return budget.policy === "active" ? "Settlement shortfall" : "Insufficient liquid funds";
 }

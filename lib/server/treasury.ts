@@ -1,5 +1,7 @@
 import { createKeyMulti, encodeAddress } from "@polkadot/util-crypto";
 import type { ApiPromise } from "@polkadot/api";
+import type { ApiDecoration } from "@polkadot/api/types";
+import type { Option, u128 } from "@polkadot/types";
 import { getArchiveApi, getServerApi } from "./chain";
 import { readChainClock } from "../chain/chain-clock";
 import { getTracks } from "../chain/tracks";
@@ -8,6 +10,7 @@ import { poolBondedAccount, requiredSupport, spendLimits, TREASURY_ADDRESS } fro
 import { sameAccount } from "../chain/address";
 import { SS58_PREFIX } from "../chain/format";
 import { readSpend } from "../chain/treasury-spend";
+import { treasuryBudget } from "../chain/treasury-budget";
 
 function configuredJson(value?: string): unknown {
   try { return JSON.parse(value ?? "null"); } catch { return null; }
@@ -37,13 +40,13 @@ function multisigConfig() {
 }
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-export async function readPool(at: Awaited<ReturnType<ApiPromise["at"]>>, api: ApiPromise, block: number, memberAddress: string) {
+async function readPool(at: ApiDecoration<"promise">, block: number, memberAddress: string) {
   const member: any = await at.query.nominationPools.poolMembers(memberAddress);
   if (member.isNone) return null;
   const { poolId, points, unbondingEras } = member.unwrap();
   const id = poolId.toNumber();
   // PalletId::into_sub_account_truncating((AccountType::Bonded, pool_id)).
-  const bondedAccount = poolBondedAccount(at.consts.nominationPools.palletId.toHex(), api.registry.createType("u32", id).toHex());
+  const bondedAccount = poolBondedAccount(at.consts.nominationPools.palletId.toHex(), at.registry.createType("u32", id).toHex());
   const [bonded, subPools, currentEra, activeEra, eraStart, balance, nominations, proxies, claimed, activeValidators, permission] = await Promise.all([
     at.query.nominationPools.bondedPools(id),
     at.query.nominationPools.subPoolsStorage(id),
@@ -99,39 +102,34 @@ export async function readPool(at: Awaited<ReturnType<ApiPromise["at"]>>, api: A
 export async function treasurySnapshot() {
   const api = await getServerApi();
   const hash = await api.rpc.chain.getFinalizedHead();
-  const [at, header, version] = await Promise.all([api.at(hash), api.rpc.chain.getHeader(hash), api.rpc.state.getRuntimeVersion(hash)]);
+  const [at, header] = await Promise.all([api.at(hash), api.rpc.chain.getHeader(hash)]);
   const block = header.number.toNumber();
-  const [account, rows, total, inactive, clock, poolResult] = await Promise.all([
+  const [account, rows, total, inactive, clock, poolResult, reserve, outstanding] = await Promise.all([
     at.query.system.account(TREASURY_ADDRESS),
     at.query.treasury.spends.entries(),
     at.query.balances.totalIssuance(),
     at.query.balances.inactiveIssuance(),
     readChainClock(api, hash.toHex(), block, getArchiveApi),
-    readPool(at, api, block, TREASURY_ADDRESS).then((pool) => ({ pool, poolUnavailable: false }), () => ({ pool: null, poolUnavailable: true })),
+    readPool(at, block, TREASURY_ADDRESS).then((pool) => ({ pool, poolUnavailable: false }), () => ({ pool: null, poolUnavailable: true })),
+    at.query.treasury.settlementReserve?.<Option<u128>>(),
+    at.query.treasury.outstandingCommitments?.<Option<u128>>(),
   ]);
   const tracks = getTracks(at as unknown as ApiPromise);
   const issuance = total.toBn().sub(inactive.toBn());
-  const specVersion = version.specVersion.toNumber();
-  // Published Vara v2.1.1 runtime origins (specVersion 20101).
-  const config = configuredJson(process.env.VARA_TREASURY_LIMITS);
-  const baseline = { specVersion: 20101, limits: {
-    small_tipper: "1000", big_tipper: "5000", small_spender: "50000",
-    medium_spender: "500000", big_spender: "5000000", treasurer: "50000000",
-  } };
-  const limits = spendLimits(specVersion, config) ?? spendLimits(specVersion, baseline);
+  // At the upgrade block, the runtime that executed it can differ from the new state runtime.
+  const specVersion = at.runtimeVersion.specVersion.toNumber();
+  const limits = spendLimits(specVersion, configuredJson(process.env.VARA_TREASURY_LIMITS));
   const spends = rows.flatMap(([key, row]: any) => row.isSome ? [readSpend(key.args[0].toNumber(), row.unwrap())] : []);
-  const { data, providers, consumers } = account as any;
-  const free = BigInt(data.free.toString());
-  const frozenFree = BigInt(data.frozen.toString()) - BigInt(data.reserved.toString());
-  const existentialDeposit = BigInt(at.consts.balances.existentialDeposit.toString());
-  const requiredToKeepProvider = consumers.toNumber() > 0 && providers.toNumber() <= 1 ? existentialDeposit : BigInt(0);
-  const available = free - (frozenFree > requiredToKeepProvider ? frozenFree : requiredToKeepProvider);
-  const payable = spends.filter((spend) => spend.expireAt > block && spend.status !== "attempted");
-  const obligations = payable.reduce((sum, spend) => sum + BigInt(spend.amount), BigInt(0));
-  const liquid = available > BigInt(0) ? available : BigInt(0);
+  const { data } = account;
+  const budget = treasuryBudget({
+    free: BigInt(data.free.toString()),
+    frozen: BigInt(data.frozen.toString()),
+    reserved: BigInt(data.reserved.toString()),
+    existentialDeposit: BigInt(at.consts.balances.existentialDeposit.toString()),
+  }, reserve, outstanding, spends, block);
   return {
-    address: TREASURY_ADDRESS, clock, specVersion, limits, spends, free: liquid.toString(),
-    obligations: obligations.toString(), remaining: (liquid - obligations).toString(),
+    address: TREASURY_ADDRESS, clock, specVersion, limits, spends, budget,
+    free: data.free.toString(),
     support: Object.fromEntries(tracks.map((track) => [track.name, requiredSupport(track, issuance)])),
     trackTiming: Object.fromEntries(tracks.map(({ name, decisionPeriod, maxDeciding }) => [name, { decisionPeriod, maxDeciding }])),
     payoutPeriod: Number(at.consts.treasury.payoutPeriod.toString()),

@@ -214,8 +214,9 @@ export default function ProposalWizard({ startWithTreasury }: { startWithTreasur
       const deposit = at.consts.balances.existentialDeposit.toBn();
       const available = free.sub(BN.max(frozen, deposit));
       // The runtime's preimage consideration is not exposed as a constant.
-      // Published v2.1.1 pricing: 150 VARA + 1.5 VARA per byte.
-      const preimageDeposit = exists ? new BN(0) : api.runtimeVersion.specVersion.eqn(20101)
+      // Published v2.1.1 and v2.2.0 pricing: 150 VARA + 1.5 VARA per byte.
+      const specVersion = at.runtimeVersion.specVersion.toNumber();
+      const preimageDeposit = exists ? new BN(0) : specVersion === 20101 || specVersion === 20200
         ? new BN(150_000_000_000_000).add(new BN(1_500_000_000_000).muln(callInfo.len)) : null;
       const fees = submission.partialFee.toBn().add(noteFee?.partialFee.toBn() ?? new BN(0));
       return { available, preimageDeposit, fees };
@@ -687,7 +688,14 @@ export default function ProposalWizard({ startWithTreasury }: { startWithTreasur
               <QuoteSource quote={price} />
               {projectOverLimit && <p className="text-warn">This exceeds the $10,000 project grant guideline.</p>}
               {treasury?.support[track.name] && <p>Minimum support at the end of the decision period · <Money amount={treasury.support[track.name]} quote={price} /></p>}
-              {treasury && BigInt(treasury.remaining) < BigInt(amountPlanck) && <p className="text-warn">Current liquid funds after commitments are below this request. A reliable payout date requires a pool withdrawal or another receipt.</p>}
+              {treasury?.budget.headroom === null && <p className="text-warn">No on-chain commitment counter is initialized at the finalized snapshot.</p>}
+              {treasury?.budget.headroom != null && BigInt(treasury.budget.headroom) < BigInt(amountPlanck) && <p className="text-warn">
+                {treasury.budget.policy === "active"
+                  ? "The finalized treasury balance would not cover this new spend under the active settlement policy. Liquidity may change before enactment."
+                  : treasury.budget.policy === "unsupported"
+                    ? "The legacy estimate after commitments is below this request. This is not an on-chain spending limit."
+                    : "The finalized balance after commitments is below this request. No settlement spending limit is active."}
+              </p>}
               <p className="text-muted">Earliest enactment after the decision deposit and a free track slot · {treasury?.clock.msPerBlock
                 ? blocksToDuration((track.preparePeriod + track.confirmPeriod + track.minEnactmentPeriod) * treasury.clock.msPerBlock / 3000)
                 : "date unavailable"}. Payment also depends on available funds and a payout transaction.</p>
