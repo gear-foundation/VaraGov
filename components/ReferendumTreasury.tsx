@@ -9,7 +9,7 @@ import { useWallet } from "@/lib/chain/wallet";
 import { isTxPending, TX_LABEL, useSendTx } from "@/lib/chain/tx";
 import { sameAccount } from "@/lib/chain/address";
 import { canClaim, latestSpendPayment, payoutState, type TreasurySpend } from "@/lib/chain/treasury-spend";
-import { payoutLiquidity } from "@/lib/chain/treasury-budget";
+import { payoutShortfall } from "@/lib/chain/treasury-budget";
 import { parseVaraAmount } from "@/lib/chain/amount";
 import { useTreasury, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
 import { enactmentBlock, nextReferendumStage } from "@/lib/chain/referendum-timing";
@@ -30,7 +30,7 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
   const queries = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  if (!sameAccount(account?.address, spend.beneficiary) || !canClaim(spend, snapshot.clock.block) || payoutLiquidity(snapshot.budget, spend.amount) !== "covered") return null;
+  if (!sameAccount(account?.address, spend.beneficiary) || !canClaim(spend, snapshot.clock.block) || payoutShortfall(snapshot.budget, spend.amount) !== BigInt(0)) return null;
   return <div className="mt-2">
     <button type="button" className="btn btn-primary" disabled={!connected || !api || isTxPending(status) || status.state === "finalized"}
       onClick={async () => {
@@ -43,7 +43,7 @@ function PayoutButton({ spend, snapshot }: { spend: TreasurySpend; snapshot: Tre
           const latest: TreasurySnapshot = await response.json();
           const match = latest.spends.find((item) => item.index === spend.index);
           if (!match || !canClaim(match, latest.clock.block) || match.amount !== spend.amount ||
-              !sameAccount(match.beneficiary, account?.address) || payoutLiquidity(latest.budget, match.amount) !== "covered") {
+              !sameAccount(match.beneficiary, account?.address) || payoutShortfall(latest.budget, match.amount) !== BigInt(0)) {
             setError("The spend is no longer ready for payout. The treasury state was refreshed.");
             return;
           }

@@ -1,4 +1,4 @@
-import { payoutLiquidity, type TreasuryBudget } from "./treasury-budget";
+import { payoutShortfall, type TreasuryBudget } from "./treasury-budget";
 
 export type TreasurySpend = {
   index: number;
@@ -40,17 +40,21 @@ export function payoutState({
   if (block !== undefined && block < validFrom) return "Awaiting payout window";
   if (!spend || !budget) return "Current status unavailable";
   if (spend.status === "unknown") return "Payment state unavailable";
-  const funding = payoutLiquidity(budget, spend.amount);
-  if (funding === "unavailable") return "Settlement coverage unavailable";
-  if (funding === "covered") {
+  const shortfall = payoutShortfall(budget, spend.amount);
+  const zero = BigInt(0);
+  if (shortfall === null) return "Settlement coverage unavailable";
+  if (shortfall === zero) {
     return spend.status === "failed" ? "Payout failed · retry available" : "Ready for payout";
   }
-  let pending = false;
+  let ready = zero;
+  let pending = zero;
   for (const item of unlocking ?? []) {
-    if (item.amount === null || BigInt(item.amount) <= BigInt(0)) continue;
-    if (item.ready) return "Funds unlocked · ready to return to treasury";
-    pending = true;
+    if (item.amount === null) continue;
+    const amount = BigInt(item.amount);
+    if (item.ready) ready += amount;
+    else pending += amount;
   }
-  if (pending) return "Waiting for funds from the pool";
+  if (ready >= shortfall) return "Funds unlocked · ready to return to treasury";
+  if (ready + pending >= shortfall) return "Waiting for funds from the pool";
   return budget.policy === "active" ? "Settlement shortfall" : "Insufficient liquid funds";
 }

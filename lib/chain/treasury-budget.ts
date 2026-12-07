@@ -31,11 +31,13 @@ export function treasuryBudget(
   return { policy, liquid: liquid.toString(), commitments, protectedReserve, headroom };
 }
 
-export function payoutLiquidity(budget: TreasuryBudget, amount: string) {
-  if (budget.policy === "active") {
-    // Paying an existing spend reduces both liquid funds and commitments, not headroom.
-    if (budget.headroom === null) return "unavailable";
-    if (BigInt(budget.headroom) < BigInt(0)) return "shortfall";
-  }
-  return BigInt(budget.liquid) >= BigInt(amount) ? "covered" : "shortfall";
+export function payoutShortfall(budget: TreasuryBudget, amount: string) {
+  const zero = BigInt(0);
+  const liquidGap = BigInt(amount) - BigInt(budget.liquid);
+  const shortfall = liquidGap > zero ? liquidGap : zero;
+  if (budget.policy !== "active") return shortfall;
+  if (budget.headroom === null) return null;
+  // Paying an existing spend reduces both liquid funds and commitments, not headroom.
+  const settlementGap = -BigInt(budget.headroom);
+  return settlementGap > shortfall ? settlementGap : shortfall;
 }

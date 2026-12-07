@@ -45,8 +45,7 @@ async function readPool(at: ApiDecoration<"promise">, block: number, memberAddre
   if (member.isNone) return null;
   const { poolId, points, unbondingEras } = member.unwrap();
   const id = poolId.toNumber();
-  // PalletId::into_sub_account_truncating((AccountType::Bonded, pool_id)).
-  const bondedAccount = poolBondedAccount(at.consts.nominationPools.palletId.toHex(), at.registry.createType("u32", id).toHex());
+  const bondedAccount = poolBondedAccount(at.consts.nominationPools.palletId.toHex(), id);
   const [bonded, subPools, currentEra, activeEra, eraStart, balance, nominations, proxies, claimed, activeValidators, permission] = await Promise.all([
     at.query.nominationPools.bondedPools(id),
     at.query.nominationPools.subPoolsStorage(id),

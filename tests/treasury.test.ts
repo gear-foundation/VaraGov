@@ -2,13 +2,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { BN } from "@polkadot/util";
 import { TypeRegistry } from "@polkadot/types/create";
-import { proposalSummary, requiredSupport, selectSpendTrack, spendLimits, TREASURY_ADDRESS } from "../lib/chain/treasury";
+import { poolBondedAccount, proposalSummary, requiredSupport, selectSpendTrack, spendLimits, TREASURY_ADDRESS } from "../lib/chain/treasury";
 import { canClaim, latestSpendPayment, payoutState } from "../lib/chain/treasury-spend";
-import { payoutLiquidity, treasuryBudget } from "../lib/chain/treasury-budget";
+import { payoutShortfall, treasuryBudget } from "../lib/chain/treasury-budget";
 import { decodeCallTree } from "../lib/chain/call-decoder";
 import type { TrackInfo } from "../lib/chain/tracks";
 import type { ApiPromise } from "@polkadot/api";
 import { estimatedDate, readChainClock } from "../lib/chain/chain-clock";
+
+test("bonded pool accounts use the SCALE-encoded pool ID", () => {
+  assert.equal(
+    poolBondedAccount("0x70792f6e6f706c73", 96),
+    "0x6d6f646c70792f6e6f706c730060000000000000000000000000000000000000",
+  );
+});
 
 test("the block clock skips an uninitialized genesis timestamp", async () => {
   const firstBlockAt = Date.UTC(2026, 11, 4);
@@ -101,8 +108,8 @@ const rows = [spend, { ...spend, index: 2, expireAt: 10 }, { ...spend, index: 3,
 test("legacy treasury estimates commitments from open spends, excluding expired and paid rows", () => {
   const legacy = treasuryBudget(pot, undefined, undefined, rows, 10);
   assert.deepEqual(legacy, { policy: "unsupported", liquid: "9007199254740993", commitments: "20", protectedReserve: null, headroom: "9007199254740973" });
-  assert.equal(payoutLiquidity(legacy, legacy.liquid), "covered");
-  assert.equal(payoutLiquidity(legacy, "9007199254740994"), "shortfall");
+  assert.equal(payoutShortfall(legacy, legacy.liquid), BigInt(0));
+  assert.equal(payoutShortfall(legacy, "9007199254740994"), BigInt(1));
 });
 
 test("inactive settlement distinguishes an uninitialized counter from an initialized zero", () => {
@@ -118,19 +125,28 @@ test("inactive settlement distinguishes an uninitialized counter from an initial
 test("active settlement uses the canonical counter, including commitments absent from the open rows", () => {
   const active = treasuryBudget(pot, balance("0"), balance("9007199254740993"), rows, 10);
   assert.deepEqual(active, { policy: "active", liquid: "9007199254740993", commitments: "9007199254740993", protectedReserve: "0", headroom: "0" });
-  assert.equal(payoutLiquidity(active, spend.amount), "covered");
+  assert.equal(payoutShortfall(active, spend.amount), BigInt(0));
   const short = treasuryBudget(pot, balance("1"), balance("9007199254740993"), rows, 10);
   assert.equal(short.headroom, "-1");
-  assert.equal(payoutLiquidity(short, spend.amount), "shortfall");
+  assert.equal(payoutShortfall(short, spend.amount), BigInt(1));
   const unknown = treasuryBudget(pot, balance("0"), balance(null), rows, 10);
   assert.equal(unknown.headroom, null);
-  assert.equal(payoutLiquidity(unknown, spend.amount), "unavailable");
+  assert.equal(payoutShortfall(unknown, spend.amount), null);
   const params = { spend, block: 12, validFrom: 12, expires: 20 };
   assert.equal(payoutState({ ...params, budget: unknown }), "Settlement coverage unavailable");
   assert.equal(payoutState({ ...params, budget: short }), "Settlement shortfall");
   assert.equal(payoutState({ ...params, budget: short, unlocking: [{ amount: "1", ready: true }] }), "Funds unlocked · ready to return to treasury");
   assert.equal(payoutState({ ...params, budget: active }), "Ready for payout");
   assert.equal(payoutState({ ...params, budget: short, spend: { ...spend, status: "attempted" } }), "Paid");
+});
+
+test("a pool withdrawal only changes payout status if it can cover the full settlement deficit", () => {
+  const budget = treasuryBudget(pot, balance("30"), balance("9007199254740993"), rows, 12);
+  const params = { spend, budget, block: 12, validFrom: 12, expires: 20 };
+  const ready = { amount: "10", ready: true };
+  assert.equal(payoutState({ ...params, unlocking: [ready, { amount: "19", ready: false }] }), "Settlement shortfall");
+  assert.equal(payoutState({ ...params, unlocking: [ready, { amount: "20", ready: false }] }), "Waiting for funds from the pool");
+  assert.equal(payoutState({ ...params, unlocking: [ready, { amount: "20", ready: true }] }), "Funds unlocked · ready to return to treasury");
 });
 
 test("settlement liquidity uses the larger of the frozen free amount and existential deposit", () => {

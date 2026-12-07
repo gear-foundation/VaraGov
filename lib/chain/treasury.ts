@@ -1,5 +1,5 @@
 import { encodeAddress } from "@polkadot/util-crypto";
-import { BN } from "@polkadot/util";
+import { BN, bnToHex } from "@polkadot/util";
 import BigNumber from "bignumber.js";
 import type { ApiPromise } from "@polkadot/api";
 import { curveThresholdParts } from "./curves";
@@ -17,7 +17,9 @@ export const GEAR_BANK_ADDRESS = encodeAddress(
   "0x6d6f646c70792f6762616e6b".padEnd(66, "0"), SS58_PREFIX,
 );
 
-export function poolBondedAccount(palletId: string, encodedPoolId: string) {
+export function poolBondedAccount(palletId: string, poolId: number) {
+  // PalletId::into_sub_account_truncating((AccountType::Bonded, pool_id)).
+  const encodedPoolId = bnToHex(poolId, { bitLength: 32, isLe: true });
   return ("0x6d6f646c" + palletId.slice(2) + "00" + encodedPoolId.slice(2)).padEnd(66, "0");
 }
 
