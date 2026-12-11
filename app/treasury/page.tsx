@@ -320,7 +320,9 @@ export default function TreasuryPage() {
       {operations.length > 0 && <ul className="mt-3 divide-y divide-line">{operations.map((event) => <li key={`${event.block}:${event.ordinal}`} className="py-2 text-sm">
         {event.kind === "Unbonded" || event.kind === "Withdrawn" ? <>
           {event.kind === "Unbonded" ? "Pool withdrawal started" : "Funds returned to treasury"} · <Money amount={event.data[2]} quote={quote} />
-        </> : event.kind} · {event.refIndex !== null ? <Link href={`/referenda/${event.refIndex}`}>Referendum #{event.refIndex}</Link> : <span className="text-nay">No verified referendum link</span>} · {dateLabel(new Date(event.timestamp))} <TxLink hash={event.txHash} />
+        </> : event.kind}
+        {event.refIndex !== null && <> · <Link href={`/referenda/${event.refIndex}`}>Referendum #{event.refIndex}</Link></>}
+        {" · "}{dateLabel(new Date(event.timestamp))} <TxLink hash={event.txHash} />
         {event.kind === "Nominated" && <ul className="mt-1 pl-3">{event.data.map((address) => <li key={address}><ExplorerAccount address={address} /></li>)}</ul>}
       </li>)}</ul>}
     </section>
