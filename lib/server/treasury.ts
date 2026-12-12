@@ -2,6 +2,7 @@ import { createKeyMulti, encodeAddress } from "@polkadot/util-crypto";
 import type { ApiPromise } from "@polkadot/api";
 import type { ApiDecoration } from "@polkadot/api/types";
 import type { Option, u128 } from "@polkadot/types";
+import type { PalletNominationPoolsPoolMember, PalletNominationPoolsSubPools } from "@polkadot/types/lookup";
 import { getArchiveApi, getServerApi } from "./chain";
 import { readChainClock } from "../chain/chain-clock";
 import { getTracks } from "../chain/tracks";
@@ -39,9 +40,29 @@ function multisigConfig() {
   }
 }
 
+export function poolUnlocking(
+  unbondingEras: PalletNominationPoolsPoolMember["unbondingEras"],
+  pools: PalletNominationPoolsSubPools | null,
+  currentEra: number,
+) {
+  // The two storage reads decode era keys into separate codec objects.
+  const poolsByEra = new Map(Array.from(pools?.withEra ?? [], ([era, pool]) => [era.toNumber(), pool] as const));
+  return Array.from(unbondingEras, ([unlockEra, memberPoints]) => {
+    const era = unlockEra.toNumber();
+    const pool = poolsByEra.get(era) ?? pools?.noEra;
+    const totalPoints = pool?.points.toBigInt() ?? BigInt(0);
+    return {
+      era, ready: era <= currentEra,
+      amount: pool && totalPoints > BigInt(0)
+        ? (memberPoints.toBigInt() * pool.balance.toBigInt() / totalPoints).toString()
+        : null,
+    };
+  });
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 async function readPool(at: ApiDecoration<"promise">, block: number, memberAddress: string) {
-  const member: any = await at.query.nominationPools.poolMembers(memberAddress);
+  const member = await at.query.nominationPools.poolMembers(memberAddress);
   if (member.isNone) return null;
   const { poolId, points, unbondingEras } = member.unwrap();
   const id = poolId.toNumber();
@@ -68,17 +89,7 @@ async function readPool(at: ApiDecoration<"promise">, block: number, memberAddre
   const activeStart = activeEra.isSome && activeEra.unwrap().start.isSome
     ? Number(activeEra.unwrap().start.unwrap().toString()) : null;
   const activeIndex = activeEra.isSome ? activeEra.unwrap().index.toNumber() : null;
-  const pools = subPools.isSome ? subPools.unwrap() : null;
-  const unlocking = Array.from(unbondingEras as Iterable<[any, any]>, ([unlockEra, memberPoints]) => {
-    const subPool = pools?.withEra.get(unlockEra) ?? pools?.noEra;
-    const totalPoints = BigInt(subPool?.points.toString() ?? 0);
-    return {
-      era: unlockEra.toNumber(), ready: unlockEra.toNumber() <= era,
-      amount: totalPoints > BigInt(0)
-        ? (BigInt(memberPoints.toString()) * BigInt(subPool.balance.toString()) / totalPoints).toString()
-        : null,
-    };
-  });
+  const unlocking = poolUnlocking(unbondingEras, subPools.isSome ? subPools.unwrap() : null, era);
   const active = new Set(Array.from(activeValidators as Iterable<any>, (address) => address.toHex()));
   const targets = nominations.isSome ? Array.from(nominations.unwrap().targets as Iterable<any>) : [];
   const validators = await Promise.all(targets.map(async (address) => {

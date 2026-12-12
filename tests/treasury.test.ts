@@ -8,13 +8,35 @@ import { payoutShortfall, treasuryBudget } from "../lib/chain/treasury-budget";
 import { decodeCallTree } from "../lib/chain/call-decoder";
 import type { TrackInfo } from "../lib/chain/tracks";
 import type { ApiPromise } from "@polkadot/api";
+import type { PalletNominationPoolsPoolMember, PalletNominationPoolsSubPools } from "@polkadot/types/lookup";
 import { estimatedDate, readChainClock } from "../lib/chain/chain-clock";
+import { poolUnlocking } from "../lib/server/treasury";
 
 test("bonded pool accounts use the SCALE-encoded pool ID", () => {
   assert.equal(
     poolBondedAccount("0x70792f6e6f706c73", 96),
     "0x6d6f646c70792f6e6f706c730060000000000000000000000000000000000000",
   );
+});
+
+test("withdrawals match separately decoded era keys and account for merged pools", () => {
+  const registry = new TypeRegistry();
+  registry.register({
+    UnbondPool: { points: "u128", balance: "u128" },
+    SubPools: { noEra: "UnbondPool", withEra: "BTreeMap<u32,UnbondPool>" },
+  });
+  const amount = "100000000000000000";
+  const unbondingEras = registry.createType<PalletNominationPoolsPoolMember["unbondingEras"]>(
+    "BTreeMap<u32,u128>", { 2497: "2", 2512: amount },
+  );
+  const pools = registry.createType<PalletNominationPoolsSubPools>("SubPools", {
+    noEra: { points: "6", balance: "9" },
+    withEra: { 2512: { points: amount, balance: amount } },
+  });
+  assert.deepEqual(poolUnlocking(unbondingEras, pools, 2499), [
+    { era: 2497, ready: true, amount: "3" },
+    { era: 2512, ready: false, amount },
+  ]);
 });
 
 test("the block clock skips an uninitialized genesis timestamp", async () => {
