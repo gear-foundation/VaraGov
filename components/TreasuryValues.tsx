@@ -2,6 +2,7 @@
 
 import BigNumber from "bignumber.js";
 import { useQuery } from "@tanstack/react-query";
+import { varaExplorerUrl } from "@/lib/chain/explorer";
 import { formatVara, DECIMALS } from "@/lib/chain/format";
 import { IdentityName } from "./IdentityName";
 
@@ -38,7 +39,7 @@ export function QuoteSource({ quote }: { quote?: Quote }) {
     : "USD quote unavailable. VARA amounts remain available."}</p>;
 }
 export function ExplorerAccount({ address }: { address: string }) {
-  return <a className="text-accent-ink underline decoration-accent/40 underline-offset-2" href={`https://vara.subscan.io/account/${encodeURIComponent(address)}`} target="_blank" rel="noreferrer"><IdentityName address={address} /></a>;
+  return <a className="text-accent-ink underline decoration-accent/40 underline-offset-2" href={varaExplorerUrl("account", address)} target="_blank" rel="noreferrer"><IdentityName address={address} /></a>;
 }
 
 export function LedgerAmount({ amount, quote, exact, className = "" }: { amount: string; quote?: Quote; exact?: boolean; className?: string }) {

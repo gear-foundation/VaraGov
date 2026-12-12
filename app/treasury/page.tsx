@@ -9,6 +9,7 @@ import { ErrorNotice } from "@/components/ErrorNotice";
 import { ExplorerAccount, LedgerAmount, Money, QuoteSource, freshQuote, useVaraPrice, type Quote } from "@/components/TreasuryValues";
 import { dateLabel, estimatedDate, estimatedEraDate } from "@/lib/chain/chain-clock";
 import { sameAccount } from "@/lib/chain/address";
+import { varaExplorerUrl } from "@/lib/chain/explorer";
 import { useTreasury, useTreasuryFees, useTreasuryHistory } from "@/lib/chain/treasury-hooks";
 import { proposalSummary, SPEND_TRACK_NAMES, TREASURY_OPERATING_TARGET } from "@/lib/chain/treasury";
 import { displayTrackName } from "@/lib/chain/tracks";
@@ -41,7 +42,7 @@ function PendingSpends({ quote }: { quote?: Quote }) {
 }
 
 function TxLink({ hash }: { hash: string | null | undefined }) {
-  return hash ? <a className="text-accent-ink underline" href={`https://vara.subscan.io/extrinsic/${hash}`} target="_blank" rel="noreferrer">Transaction</a> : null;
+  return hash ? <a className="text-accent-ink underline" href={varaExplorerUrl("extrinsic", hash)} target="_blank" rel="noreferrer">Transaction</a> : null;
 }
 
 const SECTION_LINKS = [
@@ -216,7 +217,7 @@ export default function TreasuryPage() {
           Operating target (planning only) · <Money amount={TREASURY_OPERATING_TARGET} />{belowOperatingTarget ? " · Liquid balance below target" : ""}
         </p>
         {clock.hash && <p className="basis-full text-xs text-muted">
-          <a className="text-accent-ink underline underline-offset-2" href={`https://vara.subscan.io/block/${clock.hash}`} target="_blank" rel="noreferrer">Verify finalized snapshot in Subscan</a>
+          <a className="text-accent-ink underline underline-offset-2" href={varaExplorerUrl("block", clock.hash)} target="_blank" rel="noreferrer">Verify finalized snapshot in Vara Explorer</a>
           {" · "}<time dateTime={new Date(clock.timestamp).toISOString()}>{new Date(clock.timestamp).toLocaleString("en-GB", {
             dateStyle: "medium", timeStyle: "long", timeZone: "UTC",
           })}</time>

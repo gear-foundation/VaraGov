@@ -45,6 +45,7 @@ import { latestSpendPayment } from "@/lib/chain/treasury-spend";
 import { ExplorerAccount } from "@/components/TreasuryValues";
 import type { DecodedCallNode } from "@/lib/chain/call-decoder";
 import { sameAccount } from "@/lib/chain/address";
+import { varaExplorerUrl } from "@/lib/chain/explorer";
 import { ErrorNotice } from "@/components/ErrorNotice";
 import { humanizeReadError } from "@/lib/chain/errors";
 import { useReferendumVotes } from "@/lib/chain/voting";
@@ -314,7 +315,7 @@ export default function ReferendumPage({
             )}
 
             {!contentError && canEditContent && <p className="mt-3 text-xs text-muted">
-              <a className="text-accent-ink underline" href={`https://vara.subsquare.io/referenda/${index}`} target="_blank" rel="noreferrer">Open on Subsquare to add context there</a>
+              <a className="text-accent-ink underline" href={varaExplorerUrl("referenda", index)} target="_blank" rel="noreferrer">View referendum in Vara Explorer</a>
             </p>}
             {!contentError && canEditContent ? (
               <button

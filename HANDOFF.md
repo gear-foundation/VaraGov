@@ -202,7 +202,7 @@ version in `VARA_TREASURY_LIMITS`. The team can publish its confirmed multisig
 and infrastructure estimate through the variables in `.env.example`. Set a
 CoinGecko Demo key if the public quote endpoint is rate limited.
 
-VaraGov anchors its own signed content on chain. The author link on the
-referendum page opens Subsquare for separate context publication. Test the
+VaraGov anchors its own signed content on chain. The external link on the
+referendum page opens its record in Vara Explorer. Test the
 wallet payout flow on a copy of the network with a funded and approved spend
 before using it in the pilot.

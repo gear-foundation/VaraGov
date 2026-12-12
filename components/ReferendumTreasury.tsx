@@ -8,6 +8,7 @@ import { useApi } from "@/lib/chain/ApiProvider";
 import { useWallet } from "@/lib/chain/wallet";
 import { isTxPending, TX_LABEL, useSendTx } from "@/lib/chain/tx";
 import { sameAccount } from "@/lib/chain/address";
+import { varaExplorerUrl } from "@/lib/chain/explorer";
 import { canClaim, latestSpendPayment, payoutState, type TreasurySpend } from "@/lib/chain/treasury-spend";
 import { payoutShortfall } from "@/lib/chain/treasury-budget";
 import { parseVaraAmount } from "@/lib/chain/amount";
@@ -300,7 +301,7 @@ export function ReferendumTreasury({ referendum, track, outlook, call, anchor, c
           {state === "Payout failed · retry available" && <p>Check the payout attempt for details. A retry is available until {dateLabel(estimatedDate(clock, expires))}.</p>}
           {state === "Expired · not paid" && <p>The payout deadline passed. A new referendum is needed to fund this request.</p>}
           {paid && <p className="text-aye">Paid {retry ? "after retry " : ""}on {dateLabel(new Date(paid.timestamp))} · Block #{paid.block.toLocaleString()}</p>}
-          {paid?.txHash && <a className="text-accent-ink underline" href={`https://vara.subscan.io/extrinsic/${paid.txHash}`} target="_blank" rel="noreferrer">Payout transaction</a>}
+          {paid?.txHash && <a className="text-accent-ink underline" href={varaExplorerUrl("extrinsic", paid.txHash)} target="_blank" rel="noreferrer">Payout transaction</a>}
           {!voided && !paid && spend && treasury && <PayoutButton spend={spend} snapshot={treasury} />}
         </article>;
       })}
