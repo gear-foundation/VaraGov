@@ -15,6 +15,7 @@ import { proposalSummary, SPEND_TRACK_NAMES, TREASURY_OPERATING_TARGET } from "@
 import { displayTrackName } from "@/lib/chain/tracks";
 import type { TreasuryEventDto } from "@/lib/server/treasury-events";
 import { latestSpendPayment, payoutState } from "@/lib/chain/treasury-spend";
+import { poolUnlockingTotal } from "@/lib/chain/treasury-budget";
 import { blocksToDuration, DECIMALS } from "@/lib/chain/format";
 import { useDecodedCall, useReferendaList } from "@/lib/chain/hooks";
 import { ONGOING_PHASES, type Referendum } from "@/lib/chain/referenda";
@@ -147,8 +148,7 @@ export default function TreasuryPage() {
   const openSpends = visibleSpends.filter((spend) => !isHistory(spend));
   const pastSpends = visibleSpends.filter(isHistory);
   const unlocking = pool?.unlocking;
-  const unlockingTotal = treasury.poolUnavailable || unlocking?.some((item) => item.amount === null)
-    ? null : (unlocking ?? []).reduce((total, item) => total + BigInt(item.amount ?? 0), BigInt(0));
+  const unlockingTotal = treasury.poolUnavailable ? null : poolUnlockingTotal(unlocking);
   const treasuryTotal = unlockingTotal !== null
     ? (BigInt(treasury.free) + BigInt(pool?.balance ?? 0) + unlockingTotal).toString() : undefined;
   const belowOperatingTarget = BigInt(liquid) < BigInt(TREASURY_OPERATING_TARGET);

@@ -31,6 +31,26 @@ export function treasuryBudget(
   return { policy, liquid: liquid.toString(), commitments, protectedReserve, headroom };
 }
 
+export function poolUnlockingTotal(unlocking: readonly { amount: string | null }[] = []) {
+  let total = BigInt(0);
+  for (const { amount } of unlocking) {
+    if (amount === null) return null;
+    total += BigInt(amount);
+  }
+  return total;
+}
+
+export function treasuryFundsAfterCommitments({ budget, pool, poolUnavailable }: {
+  budget: Pick<TreasuryBudget, "liquid" | "commitments">;
+  pool: { balance: string; unlocking: readonly { amount: string | null }[] } | null;
+  poolUnavailable: boolean;
+}) {
+  if (poolUnavailable || budget.commitments === null) return null;
+  const unlocking = poolUnlockingTotal(pool?.unlocking);
+  if (unlocking === null) return null;
+  return BigInt(budget.liquid) + BigInt(pool?.balance ?? 0) + unlocking - BigInt(budget.commitments);
+}
+
 export function payoutShortfall(budget: TreasuryBudget, amount: string) {
   const zero = BigInt(0);
   const liquidGap = BigInt(amount) - BigInt(budget.liquid);

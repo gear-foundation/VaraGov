@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { hexToString, isHex } from "@polkadot/util";
 import { ArrowLeft, FilePenLine } from "lucide-react";
@@ -33,7 +33,7 @@ import {
   formatVara,
 } from "@/lib/chain/format";
 import { referendumOutlook } from "@/lib/chain/referendum-outlook";
-import { ONGOING_PHASES } from "@/lib/chain/referenda";
+import { ONGOING_PHASES, refundableDeposits, type Referendum, type RefundableDeposit } from "@/lib/chain/referenda";
 import { PHASE_LABEL, ReferendumStatusHelp, StatusPill, TrackBadge, referendumStage } from "@/components/referenda";
 import { CurveChart } from "@/components/CurveChart";
 import { ReferendumTreasury } from "@/components/ReferendumTreasury";
@@ -87,6 +87,53 @@ function DecisionDepositButton({ refIndex }: { refIndex: number }) {
       )}
     </div>
   );
+}
+
+function DepositRefunds({ referendum }: { referendum: Referendum }) {
+  const { api, connected } = useApi();
+  const { account } = useWallet();
+  const { status, send } = useSendTx();
+  const queryClient = useQueryClient();
+  const inFlight = useRef(false);
+  const [returned, setReturned] = useState<RefundableDeposit[]>([]);
+  const available = refundableDeposits(referendum).filter((kind) => !returned.includes(kind));
+  const busy = isTxPending(status);
+  if (!available.length && !returned.length && !busy) return null;
+
+  async function refund(kind: RefundableDeposit) {
+    if (!api || !connected || !account || inFlight.current) return;
+    inFlight.current = true;
+    const index = referendum.index;
+    try {
+      const tx = kind === "decision" ? api.tx.referenda.refundDecisionDeposit(index) : api.tx.referenda.refundSubmissionDeposit(index);
+      if (await send(tx)) setReturned((previous) => [...previous, kind]);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["referendum", index] }),
+        queryClient.invalidateQueries({ queryKey: ["referenda"] }),
+      ]);
+    } finally {
+      inFlight.current = false;
+    }
+  }
+
+  return <section className="panel space-y-2 p-4">
+    <h2 className="label-serif">Referendum deposits</h2>
+    {!!available.length && <>
+      <p className="text-sm text-muted">Anyone can request a refund. The deposit goes back to the account that paid it.</p>
+      <div className="flex flex-wrap gap-2">
+        {available.map((kind) => <button key={kind} type="button" className="btn btn-soft"
+          disabled={!account || !api || !connected || busy} onClick={() => void refund(kind)}>
+          Refund {kind} deposit
+        </button>)}
+      </div>
+      {!account && <p className="text-xs text-muted">Connect a wallet to request a refund.</p>}
+    </>}
+    {busy && <p role="status" className="text-xs text-muted">{TX_LABEL[status.state]}</p>}
+    {status.state === "error" && <p role="alert" className="text-xs text-nay">{status.message}</p>}
+    {returned.map((kind) => <p key={kind} role="status" className="text-sm text-aye">
+      <span className="text-muted">{kind === "decision" ? "Decision deposit" : "Submission deposit"} · </span>Deposit returned
+    </p>)}
+  </section>;
 }
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -271,6 +318,7 @@ export default function ReferendumPage({
                   {depositDeadline && <> Deposit deadline · {dateLabel(depositDeadline)}.</>}
                   <DecisionDepositButton refIndex={ref.index} />
                 </div>}
+                <DepositRefunds key={ref.index} referendum={ref} />
               </div>
               {track && isOngoing && <section className="panel min-w-0 p-4">
                 <h2 className="label-serif mb-2">Approval &amp; support curves</h2>

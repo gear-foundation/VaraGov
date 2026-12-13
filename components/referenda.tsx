@@ -61,15 +61,15 @@ export function referendumStage({ phase, decisionDepositWho }: Pick<Referendum, 
 }
 
 const PHASE_HELP: Record<Phase, string> = {
-  preparing: "После внесения залога заявка проходит обязательный период подготовки.",
-  queueing: "Заявка ждёт свободного слота для голосования в своём треке.",
-  deciding: "Идёт голосование. Для одобрения нужно достичь порогов одобрения и поддержки.",
-  confirming: "Оба порога достигнуты. Они должны удерживаться до конца периода подтверждения.",
-  approved: "Референдум одобрен. Результат исполнения и состояние выплаты указаны ниже.",
-  rejected: "Голосование завершилось без одобрения заявки.",
-  cancelled: "Референдум отменён до принятия решения.",
-  timedOut: "Истёк срок, отведённый на переход к голосованию.",
-  killed: "Референдум принудительно остановлен, депозиты списаны.",
+  preparing: "The decision period can start once preparation ends and the decision deposit is placed.",
+  queueing: "The referendum is waiting for a free decision slot on its track.",
+  deciding: "Voting is underway. The referendum must meet both the approval and support thresholds to pass.",
+  confirming: "Both thresholds are met and must stay met until the confirmation period ends.",
+  approved: "The referendum passed. Execution and any payout are tracked separately.",
+  rejected: "The decision period ended without approval.",
+  cancelled: "The referendum was cancelled before a decision was reached.",
+  timedOut: "The referendum did not enter the decision period before the deadline.",
+  killed: "The referendum was stopped and its deposits were slashed.",
 };
 
 export function ReferendumStatusHelp({ phase }: { phase: Phase }) {
@@ -77,7 +77,7 @@ export function ReferendumStatusHelp({ phase }: { phase: Phase }) {
     <summary className="flex cursor-pointer list-none rounded p-1 [&::-webkit-details-marker]:hidden" aria-label="What this status means">
       <CircleHelp size={15} aria-hidden />
     </summary>
-    <p lang="ru" className="mt-1 text-xs">{PHASE_HELP[phase]}</p>
+    <p lang="en" className="mt-1 text-xs">{PHASE_HELP[phase]}</p>
   </details>;
 }
 

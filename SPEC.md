@@ -260,7 +260,7 @@ The auto-suggested track is highlighted; a table: decision deposit, prepare/deci
 Title (≤120 chars) + a markdown editor with preview and a template hint (Motivation / Description / Budget breakdown). Discussion link (optional).
 
 ### Step 4 — Review and costs
-Summary: type, track, call (decoded), title. Cost table: submission deposit 1500 VARA (refundable after the decision), preimage deposit (by size, refundable), the track's decision deposit — "can be paid later, by anyone; without it the referendum times out in 14 days". Balance check: enough for submission + fees; if not — block with an explanation.
+Summary: type, track, call (decoded), title. The cost table shows the submission deposit (refundable after approval or cancellation), the refundable preimage deposit based on size, and the track's decision deposit. Anyone can pay the decision deposit later and request its return once the referendum ends, unless it was killed. The referendum page offers refunds for eligible deposits still on chain. The balance check requires enough funds for submission and fees.
 
 ### Step 5 — Signatures (a sequential chain with a status checklist)
 1. `preimage.notePreimage(callHex)` — skipped if the preimage is already on chain.

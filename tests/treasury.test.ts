@@ -4,7 +4,7 @@ import { BN } from "@polkadot/util";
 import { TypeRegistry } from "@polkadot/types/create";
 import { poolBondedAccount, proposalSummary, requiredSupport, selectSpendTrack, spendLimits, TREASURY_ADDRESS } from "../lib/chain/treasury";
 import { canClaim, latestSpendPayment, payoutState } from "../lib/chain/treasury-spend";
-import { payoutShortfall, treasuryBudget } from "../lib/chain/treasury-budget";
+import { payoutShortfall, treasuryBudget, treasuryFundsAfterCommitments } from "../lib/chain/treasury-budget";
 import { decodeCallTree } from "../lib/chain/call-decoder";
 import type { TrackInfo } from "../lib/chain/tracks";
 import type { ApiPromise } from "@polkadot/api";
@@ -37,6 +37,21 @@ test("withdrawals match separately decoded era keys and account for merged pools
     { era: 2497, ready: true, amount: "3" },
     { era: 2512, ready: false, amount },
   ]);
+});
+
+test("grant coverage counts liquid, staked and unlocking funds minus commitments", () => {
+  const snapshot = {
+    budget: { liquid: "109000000000000000", commitments: "10000000000000000" },
+    pool: { balance: "3200000000000000000", unlocking: [{ amount: "100000000000000000" }] },
+    poolUnavailable: false,
+  };
+  assert.equal(treasuryFundsAfterCommitments(snapshot), BigInt("3399000000000000000"));
+  assert.equal(treasuryFundsAfterCommitments({ ...snapshot, pool: null }), BigInt("99000000000000000"));
+  assert.equal(treasuryFundsAfterCommitments({ ...snapshot, poolUnavailable: true }), null);
+  assert.equal(treasuryFundsAfterCommitments({ ...snapshot, budget: { ...snapshot.budget, commitments: null } }), null);
+  assert.equal(treasuryFundsAfterCommitments({
+    ...snapshot, pool: { ...snapshot.pool, unlocking: [{ amount: null }] },
+  }), null);
 });
 
 test("the block clock skips an uninitialized genesis timestamp", async () => {

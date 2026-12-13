@@ -50,6 +50,18 @@ export type Referendum = {
   undecidingTimeout?: number;
 };
 
+export type RefundableDeposit = "decision" | "submission";
+
+export function refundableDeposits({ phase, proposer, decisionDepositWho }: Pick<Referendum, "phase" | "proposer" | "decisionDepositWho">): RefundableDeposit[] {
+  const canRefundSubmission = phase === "approved" || phase === "cancelled";
+  const canRefundDecision = canRefundSubmission || phase === "rejected" || phase === "timedOut";
+  const deposits: RefundableDeposit[] = [];
+  if (canRefundDecision && decisionDepositWho) deposits.push("decision");
+  // The proposer on a terminal chain record comes from its remaining submission deposit.
+  if (canRefundSubmission && proposer) deposits.push("submission");
+  return deposits;
+}
+
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export function parseReferendumInfo(index: number, info: any): Referendum | null {
   if (info.isNone !== undefined && info.isNone) return null;
@@ -123,8 +135,9 @@ export function parseReferendumInfo(index: number, info: any): Referendum | null
       // Killed is a bare moment; the others are tuples [moment, deposits...]
       const moment = phase === "killed" ? data : data[0];
       base.decidedAt = moment.toNumber();
-      if (phase !== "killed" && data[1] && data[1].isSome) {
-        base.proposer = data[1].unwrap().who.toString();
+      if (phase !== "killed") {
+        base.proposer = data[1]?.isSome ? data[1].unwrap().who.toString() : null;
+        base.decisionDepositWho = data[2]?.isSome ? data[2].unwrap().who.toString() : null;
       }
       return base;
     }

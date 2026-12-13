@@ -22,6 +22,7 @@ import {
 import { ExplorerAccount, LedgerAmount, Money, QuoteSource, amountUsd, freshQuote, useVaraPrice, type Quote } from "@/components/TreasuryValues";
 import { useTreasury } from "@/lib/chain/treasury-hooks";
 import { nativeSpend, selectSpendTrack, proposalSummary } from "@/lib/chain/treasury";
+import { treasuryFundsAfterCommitments } from "@/lib/chain/treasury-budget";
 import { decodeCallTree, type CallRegistry } from "@/lib/chain/call-decoder";
 import BigNumber from "bignumber.js";
 import { BN } from "@polkadot/util";
@@ -139,6 +140,9 @@ export default function ProposalWizard({ startWithTreasury }: { startWithTreasur
     : tracks?.find((t) => t.name === (trackName ?? (ptype === "text" ? "general_admin" : null)));
   const suggestedTrackName = ptype === "treasury" ? treasuryTrack?.name : ptype === "text" ? "general_admin" : null;
   const amountPlanck = parsedTreasuryAmount.ok ? parsedTreasuryAmount.planck.toString() : null;
+  const treasuryFunds = step === "review" && treasury ? treasuryFundsAfterCommitments(treasury) : null;
+  const exceedsTreasuryFunds = amountPlanck !== null && treasuryFunds !== null
+    ? BigInt(amountPlanck) > treasuryFunds : null;
   const grantMarkdown = amountPlanck ? [
     `**Requested amount:** ${new BigNumber(amountPlanck).shiftedBy(-DECIMALS).toFixed()} VARA`,
     `**Beneficiary:** ${beneficiary}`,
@@ -689,12 +693,10 @@ export default function ProposalWizard({ startWithTreasury }: { startWithTreasur
               {projectOverLimit && <p className="text-warn">This exceeds the $10,000 project grant guideline.</p>}
               {treasury?.support[track.name] && <p>Minimum support at the end of the decision period · <Money amount={treasury.support[track.name]} quote={price} /></p>}
               {treasury?.budget.headroom === null && <p className="text-warn">No on-chain commitment counter is initialized at the finalized snapshot.</p>}
-              {treasury?.budget.headroom != null && BigInt(treasury.budget.headroom) < BigInt(amountPlanck) && <p className="text-warn">
-                {treasury.budget.policy === "active"
-                  ? "The finalized treasury balance would not cover this new spend under the active settlement policy. Liquidity may change before enactment."
-                  : treasury.budget.policy === "unsupported"
-                    ? "The legacy estimate after commitments is below this request. This is not an on-chain spending limit."
-                    : "The finalized balance after commitments is below this request. No settlement spending limit is active."}
+              {exceedsTreasuryFunds !== null && <p className={exceedsTreasuryFunds ? "text-warn" : "text-muted"}>
+                {exceedsTreasuryFunds
+                  ? "This request is larger than the total treasury funds. It cannot be paid in full."
+                  : "Most treasury funds are staked. If this request is approved, the amount is unstaked first, which takes about 7 days."}
               </p>}
               <p className="text-muted">Earliest enactment after the decision deposit and a free track slot · {treasury?.clock.msPerBlock
                 ? blocksToDuration((track.preparePeriod + track.confirmPeriod + track.minEnactmentPeriod) * treasury.clock.msPerBlock / 3000)
@@ -713,7 +715,7 @@ export default function ProposalWizard({ startWithTreasury }: { startWithTreasur
             <h3 className="mb-2 text-sm font-semibold text-muted">Costs</h3>
             {costError && <ErrorNotice compact message="Could not estimate submission fees." onRetry={() => void reloadCosts()} />}
             <dl className="tnum grid grid-cols-2 gap-y-1.5 text-sm">
-              <dt className="text-muted">Submission deposit (refundable)</dt>
+              <dt className="text-muted">Submission deposit (returned if approved)</dt>
               <dd className="text-right">
                 {submissionDeposit ? `${formatVara(submissionDeposit)} VARA` : "…"}
               </dd>
@@ -722,11 +724,11 @@ export default function ProposalWizard({ startWithTreasury }: { startWithTreasur
                 ? <Money amount={costs.preimageDeposit.toString()} quote={price} />
                 : `By size (${callInfo.len} bytes) · amount unavailable`}</dd>
               {costs && <><dt className="text-muted">Estimated submission fees</dt><dd className="text-right"><Money amount={costs.fees.toString()} quote={price} /></dd></>}
-              <dt className="text-muted">Decision deposit (later, anyone)</dt>
+              <dt className="text-muted">Decision deposit (later, anyone; returned after the vote ends)</dt>
               <dd className="text-right">{formatVara(track.decisionDeposit)} VARA</dd>
             </dl>
             <p className="mt-2 text-xs text-muted">
-              Anyone can place the decision deposit before the chain deadline. The chain can slash it if the referendum is killed. Anchoring the description requires a separate preimage deposit and network fees.
+              The submission deposit can also be refunded if the referendum is cancelled. Anyone can place the decision deposit before the chain deadline. The chain slashes both deposits if the referendum is killed. Anchoring the description requires a separate preimage deposit and network fees.
             </p>
             {account && enoughBalance === false && (
               <p className="mt-2 text-sm text-nay">
