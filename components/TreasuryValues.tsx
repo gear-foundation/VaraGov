@@ -28,9 +28,10 @@ export function amountUsd(amount: string, quote: Quote) {
 function formatTreasuryVara(amount: string, exact?: boolean) {
   return exact ? new BigNumber(amount).shiftedBy(-DECIMALS).toFormat() : formatVara(amount, { compact: false });
 }
-export function Money({ amount, quote, exact }: { amount: string; quote?: Quote; exact?: boolean }) {
+export function Money({ amount, quote, exact, rounded }: { amount: string; quote?: Quote; exact?: boolean; rounded?: boolean }) {
+  const value = rounded ? new BigNumber(amount).shiftedBy(-DECIMALS).decimalPlaces(2).toFormat() : formatTreasuryVara(amount, exact);
   return <span className="tnum" title={quote ? `CoinGecko · 1 VARA = $${quote.usd} · ${new Date(quote.updatedAt).toLocaleString()}` : undefined}>
-    {formatTreasuryVara(amount, exact)} VARA{quote && ` (≈ $${amountUsd(amount, quote).toFormat(2)})`}
+    {value} VARA{quote && ` (≈ $${amountUsd(amount, quote).toFormat(2)})`}
   </span>;
 }
 export function QuoteSource({ quote }: { quote?: Quote }) {
